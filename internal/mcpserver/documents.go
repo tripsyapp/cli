@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -209,7 +210,16 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	result, output, err := s.documentAttach(ctx, req, attach)
 	if err != nil {
 		recovery := map[string]any{"error": err.Error(), "uploaded": true, "retry_tool": "tripsy_documents_attach", "retry_arguments": attach, "guidance": "File bytes were uploaded. Retry attachment with these arguments before the receipt expires; do not upload the bytes again."}
-		return &mcp.CallToolResult{IsError: true}, map[string]any{"summary": "File uploaded but attachment failed", "data": recovery}, nil
+		// The SDK only turns typed output into content for successful calls.
+		payload, err := json.Marshal(map[string]any{"summary": "File uploaded but attachment failed", "data": recovery})
+		if err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{
+			IsError:           true,
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(payload)}},
+			StructuredContent: json.RawMessage(payload),
+		}, nil, nil
 	}
 	return result, output, nil
 }

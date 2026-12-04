@@ -80,10 +80,7 @@ func main() {
 
 	switch strings.ToLower(strings.TrimSpace(transport)) {
 	case "", "stdio":
-		if err := server.Run(context.Background(), &mcp.IOTransport{
-			Reader: os.Stdin,
-			Writer: explicitToolAnnotationsWriter{Writer: os.Stdout},
-		}); err != nil {
+		if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 			log.Fatal(err)
 		}
 	case "http", "streamable-http":
@@ -118,17 +115,7 @@ type hostedOAuthConfig struct {
 
 func runHTTP(server *mcp.Server, info mcpserver.RuntimeInfo, addr, path string, stateless, jsonResponse, requireBearer bool, oauthConfig hostedOAuthConfig) {
 	path = normalizeHTTPPath(path)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return server
-	}, &mcp.StreamableHTTPOptions{
-		Stateless:      stateless,
-		JSONResponse:   jsonResponse,
-		Logger:         slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		SessionTimeout: 30 * time.Minute,
-	})
-	var httpHandler http.Handler = handler
-	httpHandler = normalizeMCPContentType(httpHandler)
-	httpHandler = explicitToolAnnotationsHTTPHandler{next: httpHandler}
+	httpHandler := newMCPHTTPHandler(server, stateless, jsonResponse, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if requireBearer {
 		verifier := mcpserver.BearerTokenVerifier(info.APIBase)
 		authOptions := &auth.RequireBearerTokenOptions{}
@@ -190,7 +177,7 @@ func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts 
 				message, err := jsonrpc.DecodeMessage(body)
 				if request, ok := message.(*jsonrpc.Request); err == nil && ok {
 					switch request.Method {
-					case "initialize", "notifications/initialized", "ping", "tools/list":
+					case "initialize", "notifications/initialized", "ping", "server/discover", "tools/list":
 						r = r.Clone(r.Context())
 						r.Body = struct {
 							io.Reader
@@ -206,20 +193,18 @@ func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts 
 	})
 }
 
-func normalizeMCPContentType(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.Header.Get("Content-Type") != "application/json" {
-			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if err == nil && mediaType == "application/json" {
-				// go-sdk v1.5.0 requires an exact match, rejecting valid JSON media
-				// types with parameters such as charset=utf-8. Leave unsupported
-				// media types and origin checks to the SDK.
-				r = r.Clone(r.Context())
-				r.Header.Set("Content-Type", mediaType)
-			}
-		}
-		next.ServeHTTP(w, r)
+func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger *slog.Logger) http.Handler {
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return server
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:      stateless,
+		JSONResponse:   jsonResponse,
+		Logger:         logger,
+		SessionTimeout: 30 * time.Minute,
+		// Leave room for an 8 MiB inline document after base64 encoding and JSON framing.
+		MaxRequestBodyBytes: 16 << 20,
 	})
+	return http.NewCrossOriginProtection().Handler(handler)
 }
 
 func redirectBrowserToMCPDocumentation(next http.Handler) http.Handler {
@@ -251,74 +236,6 @@ func acceptsHTML(accept string) bool {
 		return true
 	}
 	return false
-}
-
-type explicitToolAnnotationsWriter struct {
-	Writer io.Writer
-}
-
-func (w explicitToolAnnotationsWriter) Close() error {
-	return nil
-}
-
-func (w explicitToolAnnotationsWriter) Write(data []byte) (int, error) {
-	normalized := mcpserver.NormalizeToolAnnotationsPayload(data)
-	n, err := w.Writer.Write(normalized)
-	if err != nil {
-		return 0, err
-	}
-	if n != len(normalized) {
-		return 0, io.ErrShortWrite
-	}
-	return len(data), nil
-}
-
-type explicitToolAnnotationsHTTPHandler struct {
-	next http.Handler
-}
-
-func (h explicitToolAnnotationsHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.next.ServeHTTP(w, r)
-		return
-	}
-	recorder := &toolAnnotationsResponseRecorder{
-		ResponseWriter: w,
-		header:         w.Header().Clone(),
-		statusCode:     http.StatusOK,
-	}
-	h.next.ServeHTTP(recorder, r)
-	payload := mcpserver.NormalizeToolAnnotationsPayload(recorder.body.Bytes())
-	for key := range w.Header() {
-		delete(w.Header(), key)
-	}
-	for key, values := range recorder.header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-	w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
-	w.WriteHeader(recorder.statusCode)
-	_, _ = w.Write(payload)
-}
-
-type toolAnnotationsResponseRecorder struct {
-	http.ResponseWriter
-	header     http.Header
-	body       bytes.Buffer
-	statusCode int
-}
-
-func (r *toolAnnotationsResponseRecorder) Header() http.Header {
-	return r.header
-}
-
-func (r *toolAnnotationsResponseRecorder) WriteHeader(statusCode int) {
-	r.statusCode = statusCode
-}
-
-func (r *toolAnnotationsResponseRecorder) Write(data []byte) (int, error) {
-	return r.body.Write(data)
 }
 
 func normalizeHTTPPath(path string) string {
