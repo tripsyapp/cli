@@ -80,7 +80,9 @@ func TestInboxShowPreservesFullDetailsAndEscapesID(t *testing.T) {
 		t.Fatal(toolText(res))
 	}
 	var want any
-	if err := json.Unmarshal([]byte(detail), &want); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(detail))
+	decoder.UseNumber()
+	if err := decoder.Decode(&want); err != nil {
 		t.Fatal(err)
 	}
 	if got := structuredMap(t, res)["data"]; !reflect.DeepEqual(got, want) {
@@ -126,7 +128,7 @@ func TestInboxUpdateSupportedFields(t *testing.T) {
 			if res.IsError || calls != 1 {
 				t.Fatalf("calls=%d result=%s", calls, toolText(res))
 			}
-			if got := structuredMap(t, res)["status_code"]; got != float64(http.StatusOK) {
+			if got := structuredMap(t, res)["status_code"]; got != json.Number("200") {
 				t.Fatalf("empty-body success status = %v", got)
 			}
 		})

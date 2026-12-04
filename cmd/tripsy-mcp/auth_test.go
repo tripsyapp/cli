@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,9 +22,16 @@ import (
 const testResourceMetadataURL = "https://mcp.test/.well-known/oauth-protected-resource"
 
 func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
-	for _, stateless := range []bool{true, false} {
+	for _, tt := range []struct {
+		stateless bool
+		version   string
+	}{
+		{stateless: false, version: "2025-11-25"},
+		{stateless: true, version: "2025-11-25"},
+		{stateless: true, version: "2026-07-28"},
+	} {
 		for _, path := range []string{"/", "/mcp"} {
-			t.Run(fmt.Sprintf("stateless=%t%s", stateless, path), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/stateless=%t%s", tt.version, tt.stateless, path), func(t *testing.T) {
 				var mu sync.Mutex
 				var authorizations []string
 				apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +50,7 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"id":%q}`, user)
 				}))
 				defer apiServer.Close()
-				hosted := newDiscoveryTestServer(t, apiServer.URL, stateless)
+				hosted := newDiscoveryTestServer(t, apiServer.URL, tt.stateless)
 				defer hosted.Close()
 
 				transport := &switchableBearerTransport{}
@@ -51,7 +59,7 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				session, err := client.Connect(testContext(t), &mcp.StreamableClientTransport{
 					Endpoint:   hosted.URL + path,
 					HTTPClient: &http.Client{Transport: transport},
-				}, nil)
+				}, &mcp.ClientSessionOptions{ProtocolVersion: tt.version})
 				if err != nil {
 					t.Fatalf("anonymous Connect: %v", err)
 				}
@@ -63,8 +71,10 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				if findTool(tools.Tools, "tripsy_trips_create") == nil || findTool(tools.Tools, "tripsy_raw_request") != nil {
 					t.Fatal("unexpected public tool catalog")
 				}
-				if err := session.Ping(testContext(t), nil); err != nil {
-					t.Fatalf("anonymous Ping: %v", err)
+				if tt.version == "2025-11-25" {
+					if err := session.Ping(testContext(t), nil); err != nil {
+						t.Fatalf("anonymous Ping: %v", err)
+					}
 				}
 				mu.Lock()
 				discoveryAPICalls := len(authorizations)
@@ -161,13 +171,43 @@ func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 	}
 }
 
+func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
+	const size = 8 << 20
+	var prepared atomic.Bool
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/me":
+			_, _ = io.WriteString(w, `{"id":"test-user"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/storage/uploads":
+			var request struct {
+				ContentLength int64 `json:"content_length"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.ContentLength != size {
+				t.Errorf("upload prepare size = %d, want %d (decode error: %v)", request.ContentLength, size, err)
+			}
+			prepared.Store(true)
+			http.Error(w, "test stops before uploading bytes", http.StatusUnprocessableEntity)
+		default:
+			t.Errorf("unexpected API request: %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer apiServer.Close()
+	hosted := newDiscoveryTestServer(t, apiServer.URL, true)
+	defer hosted.Close()
+
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":%q}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
+	res := sendDiscoveryTestRequest(t, hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !prepared.Load() {
+		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
+	}
+}
+
 func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httptest.Server {
 	t.Helper()
 	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
-	streamHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
-		Stateless: stateless,
-	})
-	handler := explicitToolAnnotationsHTTPHandler{next: normalizeMCPContentType(streamHandler)}
+	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
 	registerMCPHTTPHandlers(mux, "/mcp", protected)

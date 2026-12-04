@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -166,58 +164,9 @@ func TestOpenAIAppsChallenge(t *testing.T) {
 	}
 }
 
-func TestExplicitToolAnnotationsHTTPHandlerNormalizesPostResponses(t *testing.T) {
-	handler := explicitToolAnnotationsHTTPHandler{next: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"tripsy_trips_create","annotations":{"destructiveHint":false,"openWorldHint":false}}]}}`))
-	})}
-
-	res := httptest.NewRecorder()
-	handler.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/mcp", nil))
-
-	if !strings.Contains(res.Body.String(), `"readOnlyHint":false`) {
-		t.Fatalf("response body should include explicit readOnlyHint false: %s", res.Body.String())
-	}
-}
-
-func TestExplicitToolAnnotationsWriterPreservesMessageBoundaries(t *testing.T) {
-	var output bytes.Buffer
-	writer := explicitToolAnnotationsWriter{Writer: &output}
-	messages := []string{
-		`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"tripsy_documents_list","annotations":{"readOnlyHint":true}}]}}` + "\n",
-		`{"jsonrpc":"2.0","id":2,"result":{}}` + "\n",
-	}
-	for _, message := range messages {
-		n, err := writer.Write([]byte(message))
-		if err != nil || n != len(message) {
-			t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(message))
-		}
-	}
-	if !bytes.HasSuffix(output.Bytes(), []byte("\n")) {
-		t.Fatal("stdio output must end with a newline")
-	}
-	scanner := bufio.NewScanner(&output)
-	count := 0
-	for scanner.Scan() {
-		if !json.Valid(scanner.Bytes()) {
-			t.Fatalf("stdio message %d is not valid standalone JSON: %s", count+1, scanner.Bytes())
-		}
-		count++
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if count != len(messages) {
-		t.Fatalf("message count = %d, want %d", count, len(messages))
-	}
-}
-
 func TestStreamableHTTPListToolsThroughHostedHandlerStack(t *testing.T) {
 	server := mcpserver.NewWithClientOptions(api.NewClient("https://api.test", ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
-	streamHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return server
-	}, &mcp.StreamableHTTPOptions{Stateless: true})
-	httpHandler := explicitToolAnnotationsHTTPHandler{next: normalizeMCPContentType(streamHandler)}
+	httpHandler := newMCPHTTPHandler(server, true, false, nil)
 	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		if token != "test-token" {
 			return nil, auth.ErrInvalidToken
@@ -253,12 +202,40 @@ func TestStreamableHTTPListToolsThroughHostedHandlerStack(t *testing.T) {
 	}
 }
 
+func TestStreamableHTTPToolAnnotationsAreExplicit(t *testing.T) {
+	server := mcpserver.NewWithClientOptions(api.NewClient("https://api.test", ""), config.NewStore(t.TempDir()), mcpserver.Options{})
+	handler := newMCPHTTPHandler(server, true, true, nil)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	var response struct {
+		Result struct {
+			Tools []struct {
+				Name        string          `json:"name"`
+				Annotations map[string]bool `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decoding tool list (HTTP %d): %v", res.Code, err)
+	}
+	if len(response.Result.Tools) == 0 {
+		t.Fatalf("empty tool catalog (HTTP %d): %s", res.Code, res.Body)
+	}
+	for _, tool := range response.Result.Tools {
+		for _, key := range []string{"readOnlyHint", "destructiveHint", "openWorldHint"} {
+			if _, ok := tool.Annotations[key]; !ok {
+				t.Errorf("%s is missing %s", tool.Name, key)
+			}
+		}
+	}
+}
+
 func TestStreamableHTTPContentTypeValidation(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "test-server", Version: "test"}, nil)
-	streamHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return server
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	handler := explicitToolAnnotationsHTTPHandler{next: normalizeMCPContentType(streamHandler)}
+	handler := newMCPHTTPHandler(server, true, true, nil)
 	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		if token != "test-token" {
 			return nil, auth.ErrInvalidToken
