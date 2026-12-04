@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 
 WORKDIR /src
 
@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 	-ldflags "-s -w -X github.com/tripsyapp/cli/internal/cli.Version=${VERSION} -X github.com/tripsyapp/cli/internal/cli.Commit=${COMMIT} -X github.com/tripsyapp/cli/internal/cli.Date=${DATE}" \
 	-o /tripsy-mcp ./cmd/tripsy-mcp
 
-FROM alpine:3.22
+FROM alpine:3.25
 
 RUN addgroup -S tripsy && adduser -S -G tripsy tripsy
 
