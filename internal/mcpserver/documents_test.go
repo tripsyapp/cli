@@ -150,16 +150,19 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 		}
 	}))
 	defer cleanup()
-	parent := map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "filename": "ticket.pdf", "content_type": "application/pdf", "content_length": 1024}
-	res := callTool(t, session, "tripsy_documents_upload_prepare", parent)
+	parent := map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "filename": "ticket.pdf", "content_type": "application/pdf"}
+	for _, length := range []json.Number{"1024", "1024.0", "1.024e3"} {
+		parent["content_length"] = length
+		res := callTool(t, session, "tripsy_documents_upload_prepare", parent)
+		if res.IsError {
+			t.Fatalf("content_length %s: %s", length, toolText(res))
+		}
+	}
+	res := callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "url": "documents/private/a.pdf", "file_type": "application/pdf", "upload_token": "signed-receipt"})
 	if res.IsError {
 		t.Fatal(toolText(res))
 	}
-	res = callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "url": "documents/private/a.pdf", "file_type": "application/pdf", "upload_token": "signed-receipt"})
-	if res.IsError {
-		t.Fatal(toolText(res))
-	}
-	if calls != 2 {
+	if calls != 4 {
 		t.Fatal(calls)
 	}
 }
