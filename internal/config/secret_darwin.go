@@ -4,13 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 )
+
+const securityPath = "/usr/bin/security"
+
+var keychainAccount = regexp.MustCompile(`^(token|profile-[0-9a-f]{64})$`)
 
 type keychainStore struct{}
 
 func newOSSecretStore() (secretStore, bool) {
-	if _, err := exec.LookPath("security"); err != nil {
+	if _, err := exec.LookPath(securityPath); err != nil {
 		return nil, false
 	}
 	return keychainStore{}, true
@@ -22,7 +27,7 @@ func (keychainStore) Name() string {
 
 func (keychainStore) Get(service, account string) (string, error) {
 	// #nosec G204 -- security is a fixed executable; service/account are passed as argv, not through a shell.
-	cmd := exec.Command("security", "find-generic-password", "-a", account, "-s", service, "-w")
+	cmd := exec.Command(securityPath, "find-generic-password", "-a", account, "-s", service, "-w")
 	out, err := cmd.Output()
 	if err != nil {
 		if isKeychainNotFound(err) {
@@ -33,19 +38,41 @@ func (keychainStore) Get(service, account string) (string, error) {
 	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
-func (keychainStore) Set(service, account, secret string) error {
-	// #nosec G204 -- security is a fixed executable; user token is passed as argv, not through a shell.
-	cmd := exec.Command("security", "add-generic-password", "-a", account, "-s", service, "-w", secret, "-U")
-	out, err := cmd.CombinedOutput()
+func keychainWriteCommand(service, account, secret string) (*exec.Cmd, error) {
+	if service != tokenService || !keychainAccount.MatchString(account) || secret == "" {
+		return nil, errors.New("invalid Keychain entry")
+	}
+	// Interactive mode accepts one command per line. Encode the value as data.
+	line := fmt.Sprintf("add-generic-password -a %s -s %s -U -X %x\n", account, service, secret)
+	if len(line) >= 4096 {
+		return nil, errors.New("token exceeds the macOS Keychain command limit")
+	}
+	cmd := exec.Command(securityPath, "-i")
+	cmd.Stdin = strings.NewReader(line)
+	return cmd, nil
+}
+
+func (store keychainStore) Set(service, account, secret string) error {
+	cmd, err := keychainWriteCommand(service, account, secret)
 	if err != nil {
-		return fmt.Errorf("write macOS Keychain token: %w: %s", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("write macOS Keychain token: %w", err)
+	}
+	saved, err := store.Get(service, account)
+	if err != nil {
+		return err
+	}
+	if saved != secret {
+		return errors.New("could not verify macOS Keychain write")
 	}
 	return nil
 }
 
 func (keychainStore) Delete(service, account string) error {
 	// #nosec G204 -- security is a fixed executable; service/account are passed as argv, not through a shell.
-	cmd := exec.Command("security", "delete-generic-password", "-a", account, "-s", service)
+	cmd := exec.Command(securityPath, "delete-generic-password", "-a", account, "-s", service)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if isKeychainNotFound(err) || strings.Contains(string(out), "could not be found") {
