@@ -204,7 +204,29 @@ func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger 
 		// Leave room for an 8 MiB inline document after base64 encoding and JSON framing.
 		MaxRequestBodyBytes: 16 << 20,
 	})
-	return http.NewCrossOriginProtection().Handler(handler)
+	return http.NewCrossOriginProtection().Handler(limitLargePosts(handler, 4))
+}
+
+// Bound simultaneous decoding and processing of inline documents. Keep SSE,
+// small messages and cancellation independent of the large request queue.
+func limitLargePosts(next http.Handler, limit int) http.Handler {
+	slots := make(chan struct{}, limit)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && (r.ContentLength < 0 || r.ContentLength > 1<<20) {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-r.Context().Done():
+				return
+			}
+			// Apply a deadline to reading the body only, after queueing.
+			controller := http.NewResponseController(w)
+			if err := controller.SetReadDeadline(time.Now().Add(5 * time.Minute)); err == nil {
+				defer controller.SetReadDeadline(time.Time{})
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func redirectBrowserToMCPDocumentation(next http.Handler) http.Handler {
