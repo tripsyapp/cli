@@ -35,13 +35,36 @@ jobs:
         run: make vet
 
       - name: Test
-        run: make test
+        run: go test -race ./...
 
       - name: Vulnerability check
         run: make vulncheck
 
       - name: Build
         run: make build
+
+      - name: Test installer
+        run: bash scripts/test-install.sh
+
+  container:
+    name: Check runtime image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check server startup
+        run: |
+          docker build --pull -t tripsy-mcp:ci .
+          docker run --rm -d --name tripsy-check -p 127.0.0.1:8080:8080 tripsy-mcp:ci
+          trap 'docker stop tripsy-check' EXIT
+          curl -fsS --retry 5 --retry-all-errors --max-time 5 http://127.0.0.1:8080/healthz | grep -Fx ok
+      - name: Check runtime packages
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz" | sha256sum -c -
+          tar -xzf trivy.tar.gz trivy
+          ./trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --output "$RUNNER_TEMP/scan.json" --format json tripsy-mcp:ci
 
   registry:
     name: Validate MCP Registry

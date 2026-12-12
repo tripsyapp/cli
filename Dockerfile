@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 FROM alpine:3.25
 
-RUN addgroup -S tripsy && adduser -S -G tripsy tripsy
+RUN apk upgrade --no-cache && addgroup -S tripsy && adduser -S -G tripsy tripsy
 
 COPY --from=build /tripsy-mcp /usr/local/bin/tripsy-mcp
 
