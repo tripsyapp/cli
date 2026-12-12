@@ -1216,3 +1216,69 @@ func TestMCPRejectsSubscriptionUpdatesIncludingRawRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedIdentityAndExpiration(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{}`, false},
+		{`{"sub":false}`, false},
+		{`{"sub":" "}`, false},
+		{`{"sub":"example","exp":1}`, false},
+		{`{"sub":"example","exp":null}`, false},
+		{fmt.Sprintf(`{"sub":"example","exp":%d}`, time.Now().Add(time.Minute).Unix()), true},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				t.Error("unexpected API lookup")
+			}
+			_, _ = fmt.Fprint(w, tc.body)
+		}))
+		info, err := HostedTokenVerifier(server.URL, server.URL)(testContext(t), "example", nil)
+		server.Close()
+		if tc.valid {
+			if err != nil || info.UserID != "example" || time.Until(info.Expiration) > time.Minute {
+				t.Fatal("unexpected identity or expiration")
+			}
+		} else if err == nil {
+			t.Error("expected an identity error")
+		}
+	}
+}
+
+func TestRequestAccountAndStatus(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = fmt.Fprint(w, `{"id":21}`)
+	}))
+	defer server.Close()
+	ctx := testContext(t)
+	s := &service{client: api.NewClient(server.URL, "sample"), store: config.NewStore(t.TempDir())}
+	info, err := BearerTokenVerifier(server.URL)(ctx, "sample", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: info}}
+	if id, err := currentAccountID(ctx, req, s.clientForRequest(req)); err != nil || id != "21" || calls.Load() != 1 {
+		t.Error("expected verified account")
+	}
+	info.Extra[tokenInfoAuthSchemeKey] = "Bearer"
+	info.UserID = "99"
+	if id, err := currentAccountID(ctx, req, s.clientForRequest(req)); err != nil || id != "21" || calls.Load() != 2 {
+		t.Error("expected API account lookup")
+	}
+	for _, request := range []*mcp.CallToolRequest{req, nil} {
+		_, result, err := s.status(ctx, request, statusInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := result.(map[string]any)["data"].(map[string]any)
+		for _, k := range []string{"config_dir", "credentials_path"} {
+			if _, ok := fields[k]; ok != (request == nil) {
+				t.Errorf("unexpected %s visibility", k)
+			}
+		}
+	}
+}

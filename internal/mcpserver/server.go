@@ -2,11 +2,13 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -374,9 +376,13 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 			}
 			return nil, err
 		}
+		id := identityField(resp.Data, "id")
+		if resp.StatusCode != http.StatusOK || id == "" {
+			return nil, fmt.Errorf("%w: missing Tripsy identity", auth.ErrInvalidToken)
+		}
 		return &auth.TokenInfo{
 			Expiration: time.Now().Add(tokenVerifierCacheTTL),
-			UserID:     userID(resp.Data),
+			UserID:     id,
 			Extra: map[string]any{
 				tokenInfoTripsyTokenKey: token,
 				tokenInfoAuthSchemeKey:  "Token",
@@ -405,9 +411,24 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 			}
 			return nil, err
 		}
+		id := identityField(resp.Data, "sub")
+		if resp.StatusCode != http.StatusOK || id == "" {
+			return nil, errors.New("invalid OAuth identity response")
+		}
+		fields := resp.Data.(map[string]any)
+		expiration := time.Now().Add(tokenVerifierCacheTTL)
+		if _, ok := fields["exp"]; ok {
+			seconds, err := strconv.ParseInt(identityField(fields, "exp"), 10, 64)
+			if err != nil || seconds <= time.Now().Unix() {
+				return nil, errors.New("invalid OAuth expiration")
+			}
+			if expiry := time.Unix(seconds, 0); expiry.Before(expiration) {
+				expiration = expiry
+			}
+		}
 		return &auth.TokenInfo{
-			Expiration: time.Now().Add(tokenVerifierCacheTTL),
-			UserID:     userID(resp.Data),
+			Expiration: expiration,
+			UserID:     id,
 			Extra: map[string]any{
 				tokenInfoTripsyTokenKey: token,
 				tokenInfoAuthSchemeKey:  "Bearer",
@@ -431,18 +452,38 @@ func HostedTokenVerifier(apiBaseURL, userinfoEndpoint string) auth.TokenVerifier
 	return cachedVerifier(verifier, tokenVerifierCacheTTL)
 }
 
-func userID(data any) string {
-	values, ok := data.(map[string]any)
-	if !ok {
-		return ""
-	}
-	for _, key := range []string{"sub", "id", "uuid", "email", "username"} {
-		value := strings.TrimSpace(fmt.Sprint(values[key]))
-		if value != "" && value != "<nil>" {
-			return value
+func identityField(data any, key string) string {
+	fields, _ := data.(map[string]any)
+	switch v := fields[key].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case json.Number:
+		if _, err := v.Int64(); err == nil {
+			return v.String()
 		}
 	}
 	return ""
+}
+
+// OAuth subjects and Tripsy account IDs may use different identifiers.
+func currentAccountID(ctx context.Context, req *mcp.CallToolRequest, client *api.Client) (string, error) {
+	if req != nil && req.Extra != nil && req.Extra.TokenInfo != nil {
+		info := req.Extra.TokenInfo
+		if info.Extra[tokenInfoAuthSchemeKey] == "Token" && info.Extra[tokenInfoTripsyTokenKey] == client.Token {
+			if id, err := strconv.ParseUint(info.UserID, 10, 64); err == nil && id > 0 {
+				return info.UserID, nil
+			}
+		}
+	}
+	resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
+	if err != nil {
+		return "", err
+	}
+	id := identityField(resp.Data, "id")
+	if id == "" {
+		return "", errors.New("current user response did not include id")
+	}
+	return id, nil
 }
 
 func envelope(resp *api.Response, summary string) map[string]any {

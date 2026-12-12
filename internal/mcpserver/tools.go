@@ -202,17 +202,23 @@ type itineraryGuidanceInput struct{}
 func (s *service) status(ctx context.Context, req *mcp.CallToolRequest, in statusInput) (*mcp.CallToolResult, any, error) {
 	client := s.clientForRequest(req)
 	data := map[string]any{
-		"api_base":         client.BaseURL,
-		"auth_backend":     s.store.AuthBackendName(),
-		"config_dir":       s.store.Dir,
-		"credentials_path": s.store.CredentialsPath(),
-		"has_token":        strings.TrimSpace(client.Token) != "",
-		"remote_token":     req != nil && req.Extra != nil && req.Extra.TokenInfo != nil,
+		"api_base":     client.BaseURL,
+		"auth_backend": s.store.AuthBackendName(),
+		"has_token":    strings.TrimSpace(client.Token) != "",
+		"remote_token": req != nil && req.Extra != nil && req.Extra.TokenInfo != nil,
+	}
+	remote := req != nil && req.Extra != nil && (req.Extra.Header != nil || req.Extra.TokenInfo != nil)
+	if !remote {
+		data["config_dir"] = s.store.Dir
+		data["credentials_path"] = s.store.CredentialsPath()
 	}
 	if strings.TrimSpace(client.Token) != "" {
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
-			data["api_check"] = err.Error()
+			data["api_check"] = "failed"
+			if !remote {
+				data["api_check"] = err.Error()
+			}
 		} else {
 			data["api_check"] = "ok"
 			if in.Verbose {
@@ -429,13 +435,9 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
 	}
-	meResp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
+	currentUserID, err := currentAccountID(ctx, req, client)
 	if err != nil {
 		return nil, nil, err
-	}
-	currentUserID := valueString(meResp.Data, "id")
-	if currentUserID == "" {
-		return nil, nil, fmt.Errorf("current user response did not include id")
 	}
 	resp, err := client.RequestAllPages(ctx, "GET", "/v2/trips/", tripListQuery(in), nil)
 	if err != nil {

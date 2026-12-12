@@ -50,13 +50,10 @@ func (s *service) collaboratorUpdate(ctx context.Context, req *mcp.CallToolReque
 		if err := requireToken(client); err != nil {
 			return nil, nil, err
 		}
-		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
+		var err error
+		userID, err = currentAccountID(ctx, req, client)
 		if err != nil {
 			return nil, nil, err
-		}
-		userID = valueString(resp.Data, "id")
-		if userID == "" {
-			return nil, nil, fmt.Errorf("current user response did not include id")
 		}
 	}
 	return toolOutput(s.do(ctx, req, "PATCH", "/v1/trip/"+apiPathSegment(in.TripID)+"/collaborator/"+apiPathSegment(userID)+"/permissions", nil, in.Permissions, "Collaborator permissions updated"))
