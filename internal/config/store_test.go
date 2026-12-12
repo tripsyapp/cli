@@ -45,7 +45,7 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	if err := store.SaveCredentials(in); err != nil {
 		t.Fatal(err)
 	}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	if err := store.ClearCredentials(); err != nil {
 		t.Fatal(err)
 	}
-	out, err = store.LoadCredentials()
+	out, err = store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestKeychainBackendStoresTokenOutsideCredentialsFile(t *testing.T) {
 	if strings.Contains(string(raw), "secret-token") {
 		t.Fatalf("credentials file contains token: %s", raw)
 	}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestLoadNonSecretCredentialsDoesNotReadStoredToken(t *testing.T) {
 	}
 }
 
-func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
+func TestLoadForAPIMigratesLegacyTokenToKeychain(t *testing.T) {
 	dir := t.TempDir()
 	legacy := &Store{Dir: dir, AuthBackend: "file"}
 	if err := legacy.SaveCredentials(Credentials{Token: "legacy-token", BaseURL: "https://example.com"}); err != nil {
@@ -152,7 +152,7 @@ func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
 
 	secrets := &fakeSecretStore{values: map[string]string{}}
 	store := &Store{Dir: dir, AuthBackend: "keychain", secrets: secrets}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,13 +192,14 @@ func TestClearCredentialsDeletesKeychainTokenAndFile(t *testing.T) {
 func TestProfileSelection(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	secrets := &fakeSecretStore{values: map[string]string{tokenService + "/" + tokenAccount: "existing"}}
 	standard := &Store{Dir: filepath.Join(home, ".config", "tripsy-cli"), AuthBackend: "keychain", secrets: secrets}
 	profile := &Store{Dir: t.TempDir(), AuthBackend: "keychain", secrets: secrets}
-	if got, err := standard.LoadCredentials(); err != nil || got.Token != "existing" {
+	if got, err := standard.LoadForAPI("", "", false); err != nil || got.Token != "existing" {
 		t.Fatal("default profile should keep its entry")
 	}
-	if got, err := profile.LoadCredentials(); err != nil || got.Token != "" {
+	if got, err := profile.LoadForAPI("", "", false); err != nil || got.Token != "" {
 		t.Fatal("expected a separate profile")
 	}
 	if err := profile.SaveCredentials(Credentials{Token: "example", BaseURL: "https://api.test"}); err != nil {
@@ -218,7 +219,7 @@ func TestProfileSelection(t *testing.T) {
 	if err := profile.ClearCredentials(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := standard.LoadCredentials(); err != nil || got.Token != "existing" {
+	if got, err := standard.LoadForAPI("", "", false); err != nil || got.Token != "existing" {
 		t.Fatal("default entry changed")
 	}
 }

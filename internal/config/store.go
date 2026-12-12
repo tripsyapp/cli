@@ -86,8 +86,6 @@ func (s *Store) account(base string) string {
 	return fmt.Sprintf("profile-%x", sha256.Sum256([]byte(dir+"\x00"+strings.TrimRight(base, "/"))))
 }
 
-func (s *Store) LoadCredentials() (Credentials, error) { return s.LoadForAPI("", "", false) }
-
 // LoadForAPI resolves the selected profile before consulting the OS store.
 func (s *Store) LoadForAPI(override, defaultBase string, explicitToken bool) (Credentials, error) {
 	credentials, err := s.loadFileCredentials()
