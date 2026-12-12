@@ -54,3 +54,24 @@ func TestAuthTokenRejectsInvalidArgumentsWithoutRevealingToken(t *testing.T) {
 		})
 	}
 }
+
+func TestPayloadFieldTypes(t *testing.T) {
+	fs, err := parseFlags([]string{"--provider-reservation-code", "1234", "--transport-number", "12", "--data", `{"id":9007199254740993}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := buildPayload(fs, transportationFields)
+	if err != nil || got["provider_reservation_code"] != "1234" || got["transport_number"] != "12" || got["id"] != json.Number("9007199254740993") {
+		t.Fatal(got, err)
+	}
+	if err := decodePayload("{} {}", &got); err == nil {
+		t.Fatal("expected trailing data error")
+	}
+	fs, err = parseFlags([]string{"--strict", "--nme", "Sample"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildPayload(fs, activityFields); err == nil {
+		t.Error("expected unsupported flag error")
+	}
+}

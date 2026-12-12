@@ -372,7 +372,7 @@ func parseFlags(args []string, boolFlags ...string) (*flagSet, error) {
 			return nil, usageError("invalid empty flag")
 		}
 		if !hasValue {
-			if bools[name] {
+			if bools[name] || name == "strict" {
 				value = "true"
 				hasValue = true
 			} else {
@@ -415,11 +415,28 @@ func (fs *flagSet) TripID() string {
 	return firstNonEmpty(fs.String("trip"), fs.String("in"))
 }
 
+func decodePayload(raw string, target any) error {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("expected a single JSON value")
+	}
+	return nil
+}
+
 func buildPayload(fs *flagSet, allowed []string) (map[string]any, error) {
 	payload := map[string]any{}
-
+	if fs.Bool("strict") {
+		fields := append([]string{"strict", "set", "data", "in", "trip", "parent", "query"}, allowed...)
+		if err := validateFlags(fs, fields); err != nil {
+			return nil, err
+		}
+	}
 	if raw := fs.String("data"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		if err := decodePayload(raw, &payload); err != nil {
 			return nil, fmt.Errorf("--data must be a JSON object: %w", err)
 		}
 		if payload == nil {
@@ -430,7 +447,15 @@ func buildPayload(fs *flagSet, allowed []string) (map[string]any, error) {
 	for _, field := range allowed {
 		flagName := strings.ReplaceAll(field, "_", "-")
 		if fs.Has(flagName) {
-			payload[field] = parseValue(fs.String(flagName))
+			raw := fs.String(flagName)
+			value := parseValue(raw)
+			switch field {
+			case "provider_reservation_code", "transport_number", "actual_transport_number", "seat_number", "coach_number", "room_number", "phone", "departure_gate", "arrival_gate", "departure_terminal", "arrival_terminal", "name", "title", "subject":
+				if _, ok := value.(string); !ok && value != nil {
+					value = strings.TrimSpace(raw)
+				}
+			}
+			payload[field] = value
 		}
 	}
 
@@ -1429,6 +1454,11 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if len(payload) == 0 {
 			return usageError("%s create requires --data or field flags", spec.Plural)
 		}
+		if fs.Bool("strict") && spec.Singular == "activity" {
+			if err := api.ValidateActivityCoordinates(payload); err != nil {
+				return usageError("%s", err)
+			}
+		}
 		resp, err := a.client.Request(ctx, "POST", fmt.Sprintf(spec.ListPath, apiPathSegment(tripID)), spec.responseQuery(nil), payload)
 		if err != nil {
 			return err
@@ -1515,6 +1545,9 @@ func (spec resourceSpec) formatReadDetailPath(tripID, id string) string {
 }
 
 func positionalID(fs *flagSet, message string) (string, error) {
+	if fs.Bool("strict") && len(fs.positionals) > 1 {
+		return "", usageError("expected exactly one id")
+	}
 	if len(fs.positionals) == 0 || strings.TrimSpace(fs.positionals[0]) == "" {
 		return "", usageError("%s", message)
 	}
@@ -1869,7 +1902,7 @@ func (a *app) rawRequest(ctx context.Context, args []string) error {
 	}
 	var body any
 	if raw := fs.String("data"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		if err := decodePayload(raw, &body); err != nil {
 			return fmt.Errorf("--data must be JSON: %w", err)
 		}
 	}
@@ -2153,6 +2186,7 @@ var transportationFields = []string{
 	"currency",
 	"assigned_users",
 	"departure_apple_maps_id",
+	"arrival_apple_maps_id",
 }
 
 var transportationDetailFields = append([]string{

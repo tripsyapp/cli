@@ -217,6 +217,10 @@ Create the itinerary item from the booking details, then attach the email to it:
 
 `tripsy_inbox_update` accepts `subject` and/or one of `trip_id`, `activity_id`, `hosting_id`, or `transportation_id`. Only one move target is allowed through MCP; omit `trip_id` when targeting an activity, hosting, or transportation. Moving clears previous associations and removes the email from the manual-review inbox. Omitted fields are preserved, and the target must be editable by the current user. Updates can return an empty successful response. Delete returns success even if the email is already gone or not owned by the caller.
 
+## CLI payloads
+
+Use `--strict` on activity, lodging, transportation and expense create or update commands to check field flags. Strict activity creation requires valid latitude and longitude. Existing commands without this option keep accepting partial records. For explicit JSON types, use `--data` or `--set`.
+
 ## Output
 
 When output is piped, or when `--json` is passed, commands emit an envelope:
