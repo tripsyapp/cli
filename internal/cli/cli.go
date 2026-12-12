@@ -1559,7 +1559,7 @@ func (a *app) emails(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
-		resp, err := a.client.Request(ctx, "GET", "/v1/emails", nil, nil)
+		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/emails", nil, nil)
 		if err != nil {
 			return err
 		}
@@ -1610,7 +1610,7 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
-		resp, err := a.client.Request(ctx, "GET", "/v1/automation/emails", nil, nil)
+		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/automation/emails", nil, nil)
 		if err != nil {
 			return err
 		}
