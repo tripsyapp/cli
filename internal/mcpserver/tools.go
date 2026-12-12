@@ -425,12 +425,12 @@ func (s *service) tripsFollowingList(ctx context.Context, req *mcp.CallToolReque
 }
 
 func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput, travelling bool, summary string) (*mcp.CallToolResult, any, error) {
+	if in.Deleted {
+		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in), nil, "All deleted trip IDs, regardless of travel status"))
+	}
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
-	}
-	if in.Deleted {
-		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in), nil, "All deleted trip IDs, regardless of travel status"))
 	}
 	meResp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 	if err != nil {
