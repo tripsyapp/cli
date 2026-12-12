@@ -2,7 +2,7 @@ package mcpserver
 
 import (
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/tripsyapp/cli/internal/api"
+	"github.com/tripsyapp/cli/v2/internal/api"
 )
 
 func transportationToolInputSchema[In any](name string) any {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tripsyapp/cli/internal/output"
+	"github.com/tripsyapp/cli/v2/internal/output"
 )
 
 func TestFavoriteGuestsList(t *testing.T) {

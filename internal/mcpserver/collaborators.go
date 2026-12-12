@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tripsyapp/cli/internal/guests"
+	"github.com/tripsyapp/cli/v2/internal/guests"
 )
 
 type collaboratorInviteInput struct {
