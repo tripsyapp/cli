@@ -334,3 +334,48 @@ func findTool(tools []*mcp.Tool, name string) *mcp.Tool {
 	}
 	return nil
 }
+
+func TestLimitLargePosts(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	handler := limitLargePosts(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/first" {
+			close(entered)
+			<-release
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), 1)
+	first := httptest.NewRequest(http.MethodPost, "/first", nil)
+	first.ContentLength = 2 << 20
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(httptest.NewRecorder(), first)
+	}()
+	<-entered
+	check := func(method string, size int64, want bool) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/", nil)
+		req.ContentLength = size
+		ctx, cancel := context.WithCancel(req.Context())
+		cancel()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req.WithContext(ctx))
+		if (w.Code == http.StatusNoContent) != want {
+			t.Errorf("%s size %d, status %d", method, size, w.Code)
+		}
+	}
+	check(http.MethodPost, 2<<20, false)
+	check(http.MethodPost, -1, false)
+	check(http.MethodPost, 128, true)
+	check(http.MethodGet, -1, true)
+	close(release)
+	<-done
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.ContentLength = 2 << 20
+	handler.ServeHTTP(w, req.WithContext(testContext(t)))
+	if w.Code != http.StatusNoContent {
+		t.Error("slot was not released")
+	}
+}
