@@ -479,7 +479,7 @@ func currentAccountID(ctx context.Context, req *mcp.CallToolRequest, client *api
 	if err != nil {
 		return "", err
 	}
-	id := identityField(resp.Data, "id")
+	id := valueString(resp.Data, "id")
 	if id == "" {
 		return "", errors.New("current user response did not include id")
 	}
