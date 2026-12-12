@@ -34,7 +34,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	body := strings.TrimSpace(string(e.Raw))
+	body := strings.TrimSpace(string(e.Raw[:min(2048, len(e.Raw))]))
 	if body == "" {
 		return fmt.Sprintf("Tripsy API returned HTTP %d", e.StatusCode)
 	}
@@ -49,12 +49,36 @@ func NewClient(baseURL, token string) *Client {
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Token:   token,
 		HTTPClient: &http.Client{
-			Timeout: 60 * time.Second,
+			Timeout: 60 * time.Second, CheckRedirect: checkRedirect,
 		},
 	}
 }
 
 func (c *Client) Request(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
+	remaining := int64(maxResponseBytes)
+	return c.request(ctx, method, path, query, body, &remaining)
+}
+
+const (
+	maxResponseBytes = 160 << 20 // Allow a large base64-encoded attachment in one read.
+	maxListBytes     = 64 << 20
+	maxListPages     = 1000
+)
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("too many API redirects")
+	}
+	if len(via) > 0 {
+		origin := via[0].URL
+		if req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) || req.URL.User != nil {
+			return fmt.Errorf("unexpected API redirect destination")
+		}
+	}
+	return nil
+}
+
+func (c *Client) request(ctx context.Context, method, path string, query url.Values, body any, remaining *int64) (*Response, error) {
 	target, err := c.url(path, query)
 	if err != nil {
 		return nil, err
@@ -113,11 +137,22 @@ func (c *Client) Request(ctx context.Context, method, path string, query url.Val
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	limit := *remaining
+	if resp.StatusCode >= 400 {
+		limit = min(limit, 1<<20)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
 
+	if int64(len(raw)) > limit {
+		if resp.StatusCode >= 400 {
+			return nil, &Error{StatusCode: resp.StatusCode}
+		}
+		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
+	}
+	*remaining -= int64(len(raw))
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
@@ -130,12 +165,15 @@ func (c *Client) Request(ctx context.Context, method, path string, query url.Val
 }
 
 func (c *Client) RequestAllPages(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
-	resp, err := c.Request(ctx, method, path, query, body)
+	if !strings.EqualFold(method, http.MethodGet) {
+		return c.Request(ctx, method, path, query, body)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	remaining := int64(maxListBytes)
+	resp, err := c.request(ctx, method, path, query, body, &remaining)
 	if err != nil {
 		return resp, err
-	}
-	if strings.ToUpper(method) != http.MethodGet {
-		return resp, nil
 	}
 
 	root, ok := resp.Data.(map[string]any)
@@ -154,6 +192,9 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 
 	visited := map[string]bool{}
 	for next != "" {
+		if len(visited) >= maxListPages-1 {
+			return nil, fmt.Errorf("page limit exceeded, narrow the requested range")
+		}
 		if visited[next] {
 			return nil, fmt.Errorf("pagination loop detected at %s", next)
 		}
@@ -175,7 +216,7 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 			return nil, fmt.Errorf("pagination URL must use the configured Tripsy API origin")
 		}
 
-		pageResp, err := c.Request(ctx, method, next, nil, nil)
+		pageResp, err := c.request(ctx, method, next, nil, nil, &remaining)
 		if err != nil {
 			return pageResp, err
 		}
@@ -322,11 +363,11 @@ func addQuery(u *url.URL, query url.Values) {
 }
 
 func parseBody(contentType string, raw []byte) any {
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
 		return nil
 	}
 
-	trimmed := bytes.TrimSpace(raw)
 	if strings.Contains(contentType, "application/json") || bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("[")) {
 		var data any
 		decoder := json.NewDecoder(bytes.NewReader(raw))
