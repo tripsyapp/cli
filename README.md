@@ -45,6 +45,8 @@ Install into a custom directory:
 curl -fsSL https://tripsy.app/install_cli | TRIPSY_BIN_DIR=/usr/local/bin bash
 ```
 
+Prebuilt macOS binaries require macOS 13 or later. The shell installer needs Bash, curl, awk, a SHA-256 utility, and tar or unzip.
+
 Build from a checkout:
 
 ```sh
