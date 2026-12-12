@@ -24,7 +24,7 @@ fmt:
 	go tool gofumpt -w $(GO_FORMAT_PATHS)
 
 fmt-check:
-	test -z "$$(go tool gofumpt -l $(GO_FORMAT_PATHS))"
+	files="$$(go tool gofumpt -l $(GO_FORMAT_PATHS))" && test -z "$$files"
 
 vet:
 	go vet $(GO_PACKAGES)
