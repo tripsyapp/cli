@@ -131,6 +131,8 @@ tripsy doctor --verbose
 
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 
+For optional document recovery, add `--receipt-file PATH` to `documents upload`. If attachment fails after upload, the CLI writes a temporary private receipt to a new file. Keep the file private. Check the destination before retrying `documents attach` with the same trip, parent and receipt file. Remove it after success or expiry.
+
 ## Transportation types
 
 Transportation creates, updates, and list filters accept only these exact `transportation_type` slugs:
