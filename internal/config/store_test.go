@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,7 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	if err := store.SaveCredentials(in); err != nil {
 		t.Fatal(err)
 	}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	if err := store.ClearCredentials(); err != nil {
 		t.Fatal(err)
 	}
-	out, err = store.LoadCredentials()
+	out, err = store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestKeychainBackendStoresTokenOutsideCredentialsFile(t *testing.T) {
 	if strings.Contains(string(raw), "secret-token") {
 		t.Fatalf("credentials file contains token: %s", raw)
 	}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestLoadNonSecretCredentialsDoesNotReadStoredToken(t *testing.T) {
 	}
 }
 
-func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
+func TestLoadForAPIMigratesLegacyTokenToKeychain(t *testing.T) {
 	dir := t.TempDir()
 	legacy := &Store{Dir: dir, AuthBackend: "file"}
 	if err := legacy.SaveCredentials(Credentials{Token: "legacy-token", BaseURL: "https://example.com"}); err != nil {
@@ -151,7 +152,7 @@ func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
 
 	secrets := &fakeSecretStore{values: map[string]string{}}
 	store := &Store{Dir: dir, AuthBackend: "keychain", secrets: secrets}
-	out, err := store.LoadCredentials()
+	out, err := store.LoadForAPI("", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
 	if strings.Contains(string(raw), "legacy-token") {
 		t.Fatalf("credentials file still contains migrated token: %s", raw)
 	}
-	if got := secrets.values[tokenService+"/"+tokenAccount]; got != "legacy-token" {
+	if got := secrets.values[tokenService+"/"+store.account("https://example.com")]; got != "legacy-token" {
 		t.Fatalf("keychain token = %q, want legacy-token", got)
 	}
 }
@@ -180,10 +181,45 @@ func TestClearCredentialsDeletesKeychainTokenAndFile(t *testing.T) {
 	if err := store.ClearCredentials(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := secrets.values[tokenService+"/"+tokenAccount]; ok {
+	if _, ok := secrets.values[tokenService+"/"+store.account("https://example.com")]; ok {
 		t.Fatal("keychain token was not deleted")
 	}
 	if _, err := os.Stat(store.CredentialsPath()); !os.IsNotExist(err) {
 		t.Fatalf("credentials file stat error = %v, want not exist", err)
+	}
+}
+
+func TestProfileSelection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	secrets := &fakeSecretStore{values: map[string]string{tokenService + "/" + tokenAccount: "existing"}}
+	standard := &Store{Dir: filepath.Join(home, ".config", "tripsy-cli"), AuthBackend: "keychain", secrets: secrets}
+	profile := &Store{Dir: t.TempDir(), AuthBackend: "keychain", secrets: secrets}
+	if got, err := standard.LoadForAPI("", "", false); err != nil || got.Token != "existing" {
+		t.Fatal("default profile should keep its entry")
+	}
+	if got, err := profile.LoadForAPI("", "", false); err != nil || got.Token != "" {
+		t.Fatal("expected a separate profile")
+	}
+	if err := profile.SaveCredentials(Credentials{Token: "example", BaseURL: "https://api.test"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		base           string
+		explicit, want bool
+	}{
+		{"https://api.test/", false, true}, {"https://other.test", false, false}, {"", true, false},
+	} {
+		got, err := profile.LoadForAPI(tt.base, "https://default.test", tt.explicit)
+		if err != nil || (got.Token != "") != tt.want {
+			t.Error("unexpected credential selection")
+		}
+	}
+	if err := profile.ClearCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := standard.LoadForAPI("", "", false); err != nil || got.Token != "existing" {
+		t.Fatal("default entry changed")
 	}
 }

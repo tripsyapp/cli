@@ -54,7 +54,7 @@ func New(opts Options) (*mcp.Server, RuntimeInfo, error) {
 	if opts.RequestTokenOnly {
 		credentials, err = store.LoadNonSecretCredentials()
 	} else {
-		credentials, err = store.LoadCredentials()
+		credentials, err = store.LoadForAPI(firstNonEmpty(opts.APIBase, os.Getenv("TRIPSY_API_BASE")), api.DefaultBaseURL, firstNonEmpty(opts.Token, os.Getenv("TRIPSY_TOKEN")) != "")
 	}
 	if err != nil {
 		return nil, RuntimeInfo{}, err

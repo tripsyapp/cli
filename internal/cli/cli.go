@@ -70,14 +70,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	store := config.NewStore(root.ConfigDir)
-	credentials, err := store.LoadCredentials()
+	override := firstNonEmpty(root.APIBase, os.Getenv("TRIPSY_API_BASE"))
+	supplied := firstNonEmpty(root.Token, os.Getenv("TRIPSY_TOKEN"))
+	credentials, err := store.LoadForAPI(override, api.DefaultBaseURL, supplied != "")
 	if err != nil {
 		_ = output.RenderError(stderr, output.Options{JSON: root.JSON, Quiet: root.Quiet, IsTerminal: isTerminal(stderr)}, err.Error())
 		return 1
 	}
 
-	baseURL := firstNonEmpty(root.APIBase, os.Getenv("TRIPSY_API_BASE"), credentials.BaseURL, api.DefaultBaseURL)
-	token := firstNonEmpty(root.Token, os.Getenv("TRIPSY_TOKEN"), credentials.Token)
+	baseURL := firstNonEmpty(override, credentials.BaseURL, api.DefaultBaseURL)
+	token := firstNonEmpty(supplied, credentials.Token)
 
 	a := &app{
 		args:   remaining,
@@ -776,7 +778,7 @@ func (a *app) auth(ctx context.Context, args []string) error {
 		if token == "" {
 			return errors.New("login response did not include a token")
 		}
-		if err := a.store.SaveCredentials(config.Credentials{Token: token, BaseURL: savedBaseURL(a.root.APIBase)}); err != nil {
+		if err := a.store.SaveCredentials(config.Credentials{Token: token, BaseURL: savedBaseURL(a.client.BaseURL)}); err != nil {
 			return err
 		}
 		a.client.Token = token
@@ -791,13 +793,17 @@ func (a *app) auth(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		var remoteErr error
 		if !fs.Bool("local") && strings.TrimSpace(a.client.Token) != "" {
-			_, _ = a.client.Request(ctx, "POST", "/auth/logout/", nil, nil)
+			_, remoteErr = a.client.Request(ctx, "POST", "/auth/logout/", nil, nil)
 		}
 		if err := a.store.ClearCredentials(); err != nil {
 			return err
 		}
 		a.client.Token = ""
+		if remoteErr != nil {
+			return errors.New("local credentials cleared, remote logout could not be confirmed")
+		}
 		return a.render(output.Result{
 			Data:    map[string]any{"authenticated": false},
 			Summary: "Logged out",
@@ -891,7 +897,7 @@ func (a *app) authToken(args []string) error {
 		if token == "" {
 			return usageError("auth token set requires a token")
 		}
-		if err := a.store.SaveCredentials(config.Credentials{Token: token, BaseURL: savedBaseURL(a.root.APIBase)}); err != nil {
+		if err := a.store.SaveCredentials(config.Credentials{Token: token, BaseURL: savedBaseURL(a.client.BaseURL)}); err != nil {
 			return err
 		}
 		a.client.Token = token

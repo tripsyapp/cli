@@ -65,6 +65,8 @@ tripsy auth login --username you@example.com
 
 Interactive password prompts hide typed input on terminals. Tokens are stored in the OS credential store when available. On macOS, Tripsy uses Keychain by default.
 
+The standard macOS profile keeps its existing Keychain entry. Custom config directories and API endpoints use separate entries and may require signing in again once. When selecting a different API base, sign in for that base or supply its token explicitly. On other platforms the file backend is used by default.
+
 For automation, pass a token through `TRIPSY_TOKEN` or store one explicitly:
 
 ```sh
