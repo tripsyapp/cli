@@ -18,8 +18,13 @@ func (a *app) guests(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	rows := make([]any, 0, len(results(resp.Data)))
-	for _, item := range results(resp.Data) {
+	items := results(resp.Data)
+	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d favorite guests and pending invitations", len(items)), FormatHuman: func() string { return formatFavoriteGuests(items) }})
+}
+
+func formatFavoriteGuests(items []any) string {
+	rows := make([]any, 0, len(items))
+	for _, item := range items {
 		entry := objectMap(item)
 		user := objectMap(entry["favorite_user"])
 		status := "confirmed"
@@ -28,8 +33,5 @@ func (a *app) guests(ctx context.Context, args []string) error {
 		}
 		rows = append(rows, map[string]any{"user_id": user["id"], "name": user["name"], "email": user["email"], "status": status})
 	}
-	return a.render(output.Result{
-		Data: resp.Data, Summary: fmt.Sprintf("%d favorite guests and pending invitations", len(rows)),
-		Human: formatObjects("Favorite guests (user ID, name, email, status)", rows, "user_id", "name", "email", "status"),
-	})
+	return formatObjects("Favorite guests (user ID, name, email, status)", rows, "user_id", "name", "email", "status")
 }

@@ -70,7 +70,9 @@ func (a *app) collaborators(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d collaborators", len(results(resp.Data))), Human: formatObjects("Collaborators", resp.Data, "id", "name", "email", "joined", "permissions")})
+		return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d collaborators", len(results(resp.Data))), FormatHuman: func() string {
+			return formatObjects("Collaborators", resp.Data, "id", "name", "email", "joined", "permissions")
+		}})
 	case "invite":
 		email := strings.TrimSpace(fs.String("email"))
 		if email == "" {
@@ -86,7 +88,7 @@ func (a *app) collaborators(ctx context.Context, args []string) error {
 			return err
 		}
 		summary := "Invitation request processed. Check collaborators for membership or pending status; success does not confirm a guest was added."
-		return a.render(output.Result{Data: resp.Data, Summary: summary, Human: summary + "\n" + formatFullObject("API response", resp.Data)})
+		return a.render(output.Result{Data: resp.Data, Summary: summary, FormatHuman: func() string { return summary + "\n" + formatFullObject("API response", resp.Data) }})
 	case "update":
 		var permissions guests.UpdatePermissions
 		if err := guestPermissionsPayload(fs, collaboratorPermissionFields, &permissions); err != nil {
@@ -107,7 +109,7 @@ func (a *app) collaborators(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Collaborator permissions updated", Human: formatFullObject("Collaborator permissions updated", resp.Data)})
+		return a.render(output.Result{Data: resp.Data, Summary: "Collaborator permissions updated", FormatHuman: func() string { return formatFullObject("Collaborator permissions updated", resp.Data) }})
 	case "delete":
 		resp, err := a.client.Request(ctx, "DELETE", "/v1/trip/"+apiPathSegment(tripID)+"/collaborator/"+apiPathSegment(fs.positionals[0]), nil, nil)
 		if err != nil {

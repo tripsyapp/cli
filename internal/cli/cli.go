@@ -855,7 +855,9 @@ func (a *app) auth(ctx context.Context, args []string) error {
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: "Authenticated",
-			Human:   formatObject("Authenticated as", resp.Data, "id", "name", "email", "username", "timezone"),
+			FormatHuman: func() string {
+				return formatObject("Authenticated as", resp.Data, "id", "name", "email", "username", "timezone")
+			},
 		})
 
 	case "token":
@@ -966,7 +968,9 @@ func (a *app) me(ctx context.Context, args []string) error {
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: "Current user",
-			Human:   formatObject("Current user", resp.Data, "id", "name", "email", "username", "timezone", "default_currency"),
+			FormatHuman: func() string {
+				return formatObject("Current user", resp.Data, "id", "name", "email", "username", "timezone", "default_currency")
+			},
 		})
 	case "update", "patch":
 		fs, err := parseFlags(args[1:])
@@ -987,7 +991,9 @@ func (a *app) me(ctx context.Context, args []string) error {
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: "Profile updated",
-			Human:   formatObject("Updated profile", resp.Data, "id", "name", "email", "username", "timezone", "default_currency"),
+			FormatHuman: func() string {
+				return formatObject("Updated profile", resp.Data, "id", "name", "email", "username", "timezone", "default_currency")
+			},
 		})
 	default:
 		return usageError("unknown me subcommand %q", args[0])
@@ -1027,7 +1033,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "hostings", Cmd: "tripsy hostings list --trip <id>"},
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
-			Human: formatObjects("Trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone"),
+			FormatHuman: func() string {
+				return formatObjects("Trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+			},
 		})
 	case "following", "friends":
 		fs, err := parseFlags(args[1:], "deleted")
@@ -1053,7 +1061,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "hostings", Cmd: "tripsy hostings list --trip <id>"},
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
-			Human: formatObjects("Following trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone"),
+			FormatHuman: func() string {
+				return formatObjects("Following trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+			},
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -1075,7 +1085,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "activities", Cmd: "tripsy activities list --trip " + id},
 				{Action: "documents", Cmd: "tripsy documents attach --trip " + id + " --url <url> --title <title>"},
 			},
-			Human: formatFullObject("Trip", resp.Data, tripDetailFields...),
+			FormatHuman: func() string { return formatFullObject("Trip", resp.Data, tripDetailFields...) },
 		})
 	case "create", "new":
 		fs, err := parseFlags(args[1:])
@@ -1103,7 +1113,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 			Breadcrumbs: []output.Breadcrumb{
 				{Action: "show", Cmd: "tripsy trips show " + firstNonEmpty(id, "<id>")},
 			},
-			Human: formatObject("Created trip", resp.Data, "id", "name", "starts_at", "ends_at", "timezone"),
+			FormatHuman: func() string {
+				return formatObject("Created trip", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+			},
 		})
 	case "update", "patch":
 		fs, err := parseFlags(args[1:])
@@ -1128,7 +1140,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Trip updated", Human: formatObject("Updated trip", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")})
+		return a.render(output.Result{Data: resp.Data, Summary: "Trip updated", FormatHuman: func() string {
+			return formatObject("Updated trip", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+		}})
 	case "delete", "rm":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1261,7 +1275,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 				{Action: "show", Cmd: "tripsy categories show <id>"},
 				{Action: "create", Cmd: "tripsy categories create --name <name> --slug <slug>"},
 			},
-			Human: formatObjects("Categories", resp.Data, "id", "slug", "name", "icon_name", "color"),
+			FormatHuman: func() string {
+				return formatObjects("Categories", resp.Data, "id", "slug", "name", "icon_name", "color")
+			},
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -1277,9 +1293,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 			return err
 		}
 		return a.render(output.Result{
-			Data:    resp.Data,
-			Summary: "category " + id,
-			Human:   formatFullObject("Category", resp.Data, customCategoryDetailFields...),
+			Data:        resp.Data,
+			Summary:     "category " + id,
+			FormatHuman: func() string { return formatFullObject("Category", resp.Data, customCategoryDetailFields...) },
 		})
 	case "create", "new":
 		fs, err := parseFlags(args[1:])
@@ -1305,7 +1321,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 			Breadcrumbs: []output.Breadcrumb{
 				{Action: "show", Cmd: "tripsy categories show " + firstNonEmpty(id, "<id>")},
 			},
-			Human: formatObject("Created category", resp.Data, "id", "slug", "name", "icon_name", "color"),
+			FormatHuman: func() string {
+				return formatObject("Created category", resp.Data, "id", "slug", "name", "icon_name", "color")
+			},
 		})
 	case "update", "patch", "replace", "put":
 		fs, err := parseFlags(args[1:])
@@ -1332,7 +1350,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Category updated", Human: formatObject("Updated category", resp.Data, "id", "slug", "name", "icon_name", "color")})
+		return a.render(output.Result{Data: resp.Data, Summary: "Category updated", FormatHuman: func() string {
+			return formatObject("Updated category", resp.Data, "id", "slug", "name", "icon_name", "color")
+		}})
 	case "delete", "rm":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1386,7 +1406,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 				{Action: "show", Cmd: fmt.Sprintf("tripsy %s show --trip %s <id>", spec.Plural, tripID)},
 				{Action: "create", Cmd: fmt.Sprintf("tripsy %s create --trip %s --name <name>", spec.Plural, tripID)},
 			},
-			Human: formatObjects(title(spec.Plural), resp.Data, spec.Columns...),
+			FormatHuman: func() string { return formatObjects(title(spec.Plural), resp.Data, spec.Columns...) },
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -1411,7 +1431,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 			Breadcrumbs: []output.Breadcrumb{
 				{Action: "attach-document", Cmd: fmt.Sprintf("tripsy documents attach --trip %s --parent %s:%s --url <url> --title <title>", tripID, spec.Singular, id)},
 			},
-			Human: formatFullObject(title(spec.Singular), resp.Data, spec.DetailFields...),
+			FormatHuman: func() string { return formatFullObject(title(spec.Singular), resp.Data, spec.DetailFields...) },
 		})
 	case "create", "new":
 		fs, err := parseFlags(args[1:])
@@ -1440,7 +1460,9 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 			Breadcrumbs: []output.Breadcrumb{
 				{Action: "show", Cmd: fmt.Sprintf("tripsy %s show --trip %s %s", spec.Plural, tripID, firstNonEmpty(id, "<id>"))},
 			},
-			Human: formatObject("Created "+spec.Singular, resp.Data, "id", "name", "title", "starts_at", "ends_at", "departure_at", "arrival_at", "price", "currency"),
+			FormatHuman: func() string {
+				return formatObject("Created "+spec.Singular, resp.Data, "id", "name", "title", "starts_at", "ends_at", "departure_at", "arrival_at", "price", "currency")
+			},
 		})
 	case "update", "patch":
 		fs, err := parseFlags(args[1:])
@@ -1466,7 +1488,9 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: title(spec.Singular) + " updated", Human: formatObject("Updated "+spec.Singular, resp.Data, "id", "name", "title", "starts_at", "ends_at", "departure_at", "arrival_at", "price", "currency")})
+		return a.render(output.Result{Data: resp.Data, Summary: title(spec.Singular) + " updated", FormatHuman: func() string {
+			return formatObject("Updated "+spec.Singular, resp.Data, "id", "name", "title", "starts_at", "ends_at", "departure_at", "arrival_at", "price", "currency")
+		}})
 	case "delete", "rm":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1535,7 +1559,7 @@ func (a *app) emails(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d emails", len(results(resp.Data))), Human: formatObjects("Emails", resp.Data, "id", "email", "verified")})
+		return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d emails", len(results(resp.Data))), FormatHuman: func() string { return formatObjects("Emails", resp.Data, "id", "email", "verified") }})
 	case "add":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1593,7 +1617,7 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 				{Action: "show", Cmd: "tripsy inbox show <id>"},
 				{Action: "move", Cmd: "tripsy inbox update <id> --trip-id <trip-id>"},
 			},
-			Human: formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count"),
+			FormatHuman: func() string { return formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count") },
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -1608,7 +1632,9 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Inbox email " + id, Human: formatObject("Inbox email", resp.Data, "id", "date", "subject", "body_preview", "attachments_count")})
+		return a.render(output.Result{Data: resp.Data, Summary: "Inbox email " + id, FormatHuman: func() string {
+			return formatObject("Inbox email", resp.Data, "id", "date", "subject", "body_preview", "attachments_count")
+		}})
 	case "update", "move", "patch":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1671,7 +1697,9 @@ func (a *app) documents(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Document URL", Human: formatObject("Document URL", resp.Data, "title", "file_type", "download_url", "expires_at")})
+		return a.render(output.Result{Data: resp.Data, Summary: "Document URL", FormatHuman: func() string {
+			return formatObject("Document URL", resp.Data, "title", "file_type", "download_url", "expires_at")
+		}})
 	case "update", "move", "patch":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1720,7 +1748,7 @@ func (a *app) documents(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.render(output.Result{Data: resp.Data, Summary: "Document attached", Human: formatObject("Attached document", resp.Data, "id", "title", "file_type", "url")})
+		return a.render(output.Result{Data: resp.Data, Summary: "Document attached", FormatHuman: func() string { return formatObject("Attached document", resp.Data, "id", "title", "file_type", "url") }})
 	case "upload":
 		return a.uploadDocument(ctx, args[1:])
 	case "delete", "rm":
@@ -1813,7 +1841,9 @@ func (a *app) uploadDocument(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: attachResp.Data, Summary: "Document uploaded", Human: formatObject("Uploaded document", attachResp.Data, "id", "title", "file_type", "url")})
+	return a.render(output.Result{Data: attachResp.Data, Summary: "Document uploaded", FormatHuman: func() string {
+		return formatObject("Uploaded document", attachResp.Data, "id", "title", "file_type", "url")
+	}})
 }
 
 func (a *app) uploads(ctx context.Context, args []string) error {
@@ -1843,7 +1873,9 @@ func (a *app) uploads(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: resp.Data, Summary: "Upload URL created", Human: formatObject("Upload URL", resp.Data, "upload_url", "method", "object_key", "public_url", "expires_at")})
+	return a.render(output.Result{Data: resp.Data, Summary: "Upload URL created", FormatHuman: func() string {
+		return formatObject("Upload URL", resp.Data, "upload_url", "method", "object_key", "public_url", "expires_at")
+	}})
 }
 
 func (a *app) rawRequest(ctx context.Context, args []string) error {
@@ -1883,7 +1915,7 @@ func (a *app) rawRequest(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("HTTP %d", resp.StatusCode), Human: output.Pretty(resp.Data) + "\n"})
+	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("HTTP %d", resp.StatusCode), FormatHuman: func() string { return output.Pretty(resp.Data) + "\n" }})
 }
 
 func (a *app) doctor(ctx context.Context, args []string) error {

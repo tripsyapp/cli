@@ -16,6 +16,7 @@ type Result struct {
 	Summary     string
 	Breadcrumbs []Breadcrumb
 	Human       string
+	FormatHuman func() string
 }
 
 type Envelope struct {
@@ -49,6 +50,9 @@ func Render(w io.Writer, opts Options, result Result) error {
 		})
 	}
 
+	if result.FormatHuman != nil {
+		result.Human = result.FormatHuman()
+	}
 	if result.Human != "" {
 		_, err := fmt.Fprint(w, result.Human)
 		if err != nil {
