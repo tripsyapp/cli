@@ -12,19 +12,23 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
+const maxCachedIdentities = 1024
+
 type tokenCacheEntry struct {
+	timer      *time.Timer
 	info       *auth.TokenInfo
 	expiration time.Time
 }
 
 type tokenCache struct {
-	ttl time.Duration
-	mu  sync.RWMutex
-	m   map[string]tokenCacheEntry
+	ttl     time.Duration
+	mu      sync.Mutex
+	m       map[string]tokenCacheEntry
+	pending map[string]chan struct{}
 }
 
 func newTokenCache(ttl time.Duration) *tokenCache {
-	return &tokenCache{ttl: ttl, m: make(map[string]tokenCacheEntry)}
+	return &tokenCache{ttl: ttl, m: make(map[string]tokenCacheEntry), pending: make(map[string]chan struct{})}
 }
 
 func (c *tokenCache) key(token string) string {
@@ -34,19 +38,23 @@ func (c *tokenCache) key(token string) string {
 
 func (c *tokenCache) get(token string) (*auth.TokenInfo, bool) {
 	key := c.key(token)
-	c.mu.RLock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	entry, ok := c.m[key]
-	c.mu.RUnlock()
 	if !ok {
 		return nil, false
 	}
-	if time.Now().After(entry.expiration) {
-		c.mu.Lock()
+	if !time.Now().Before(entry.expiration) {
+		entry.timer.Stop()
 		delete(c.m, key)
-		c.mu.Unlock()
 		return nil, false
 	}
-	return cloneTokenInfo(entry.info), true
+	info := cloneTokenInfo(entry.info)
+	if info.Extra == nil {
+		info.Extra = make(map[string]any)
+	}
+	info.Extra[tokenInfoTripsyTokenKey] = token
+	return info, true
 }
 
 func (c *tokenCache) put(token string, info *auth.TokenInfo) {
@@ -57,9 +65,24 @@ func (c *tokenCache) put(token string, info *auth.TokenInfo) {
 	if !info.Expiration.IsZero() && info.Expiration.Before(expiration) {
 		expiration = info.Expiration
 	}
+	key := c.key(token)
+	cached := cloneTokenInfo(info)
+	delete(cached.Extra, tokenInfoTripsyTokenKey)
 	c.mu.Lock()
-	c.m[c.key(token)] = tokenCacheEntry{info: cloneTokenInfo(info), expiration: expiration}
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	if previous, ok := c.m[key]; ok {
+		previous.timer.Stop()
+	} else if len(c.m) >= maxCachedIdentities {
+		return
+	}
+	timer := time.AfterFunc(time.Until(expiration), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.m[key].info == cached {
+			delete(c.m, key)
+		}
+	})
+	c.m[key] = tokenCacheEntry{info: cached, expiration: expiration, timer: timer}
 }
 
 func cloneTokenInfo(info *auth.TokenInfo) *auth.TokenInfo {
@@ -86,6 +109,33 @@ func cachedVerifier(verifier auth.TokenVerifier, ttl time.Duration) auth.TokenVe
 		if trimmed == "" {
 			return verifier(ctx, token, r)
 		}
+		for {
+			if info, ok := cache.get(trimmed); ok {
+				return info, nil
+			}
+			key := cache.key(trimmed)
+			cache.mu.Lock()
+			wait := cache.pending[key]
+			if wait == nil {
+				wait = make(chan struct{})
+				cache.pending[key] = wait
+				cache.mu.Unlock()
+				defer func() {
+					cache.mu.Lock()
+					delete(cache.pending, key)
+					close(wait)
+					cache.mu.Unlock()
+				}()
+				break
+			}
+			cache.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-wait:
+			}
+		}
+		// A previous lookup may have completed before the pending check.
 		if info, ok := cache.get(trimmed); ok {
 			return info, nil
 		}
