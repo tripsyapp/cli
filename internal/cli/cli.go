@@ -647,15 +647,19 @@ func formatObjects(title string, data any, columns ...string) string {
 		return "No " + strings.ToLower(title) + ".\n"
 	}
 
+	zones := displayZones{}
 	var b strings.Builder
 	b.WriteString(title)
 	b.WriteString("\n")
 	for _, item := range items {
 		parts := make([]string, 0, len(columns))
 		for _, column := range columns {
-			if value := valueString(item, column); value != "" {
-				parts = append(parts, value)
+			if value, ok := zones.field(objectMap(item), column); ok && value != nil && value != "" {
+				parts = append(parts, fmt.Sprint(value))
 			}
+		}
+		if len(parts) == 0 && objectMap(item)["has_dates"] == false {
+			parts = append(parts, "Undated trip")
 		}
 		if len(parts) == 0 {
 			parts = append(parts, formatValue(item))
@@ -673,13 +677,14 @@ func formatObject(title string, data any, fields ...string) string {
 		return output.Pretty(data) + "\n"
 	}
 
+	zones := displayZones{}
 	var b strings.Builder
 	if title != "" {
 		b.WriteString(title)
 		b.WriteString("\n")
 	}
 	for _, field := range fields {
-		value, ok := object[field]
+		value, ok := zones.field(object, field)
 		if !ok || value == nil {
 			continue
 		}
@@ -698,16 +703,21 @@ func formatFullObject(title string, data any, preferredFields ...string) string 
 		return output.Pretty(data) + "\n"
 	}
 
+	zones := displayZones{}
 	var b strings.Builder
 	if title != "" {
 		b.WriteString(title)
 		b.WriteString("\n")
 	}
 	for _, key := range orderedKeys(object, preferredFields) {
+		value, ok := zones.field(object, key)
+		if !ok {
+			continue
+		}
 		b.WriteString("  ")
 		b.WriteString(key)
 		b.WriteString(":")
-		value := object[key]
+
 		if isDetailScalar(value) {
 			b.WriteString(" ")
 			b.WriteString(formatDetailScalar(value))
