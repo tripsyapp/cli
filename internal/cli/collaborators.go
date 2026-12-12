@@ -45,7 +45,7 @@ func (a *app) collaborators(ctx context.Context, args []string) error {
 		fields = append(fields, "data", "set")
 		fields = append(fields, collaboratorPermissionFields...)
 	}
-	if err := validateGuestFlags(fs, fields); err != nil {
+	if err := validateFlags(fs, fields); err != nil {
 		return err
 	}
 	tripID := strings.TrimSpace(fs.TripID())
@@ -120,7 +120,7 @@ func (a *app) collaborators(ctx context.Context, args []string) error {
 	return nil
 }
 
-func validateGuestFlags(fs *flagSet, fields []string) error {
+func validateFlags(fs *flagSet, fields []string) error {
 	allowed := make(map[string]bool, len(fields))
 	for _, field := range fields {
 		allowed[strings.ReplaceAll(field, "_", "-")] = true
