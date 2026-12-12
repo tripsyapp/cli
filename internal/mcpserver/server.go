@@ -31,11 +31,9 @@ type Options struct {
 }
 
 type RuntimeInfo struct {
-	APIBase         string `json:"api_base"`
-	AuthBackend     string `json:"auth_backend"`
-	ConfigDir       string `json:"config_dir"`
-	CredentialsPath string `json:"credentials_path"`
-	HasToken        bool   `json:"has_token"`
+	APIBase     string `json:"api_base"`
+	AuthBackend string `json:"auth_backend"`
+	HasToken    bool   `json:"has_token"`
 }
 
 type service struct {
@@ -70,17 +68,11 @@ func New(opts Options) (*mcp.Server, RuntimeInfo, error) {
 
 	client := api.NewClient(baseURL, token)
 	info := RuntimeInfo{
-		APIBase:         client.BaseURL,
-		AuthBackend:     store.AuthBackendName(),
-		ConfigDir:       store.Dir,
-		CredentialsPath: store.CredentialsPath(),
-		HasToken:        strings.TrimSpace(client.Token) != "",
+		APIBase:     client.BaseURL,
+		AuthBackend: store.AuthBackendName(),
+		HasToken:    strings.TrimSpace(client.Token) != "",
 	}
 	return NewWithClientOptions(client, store, opts), info, nil
-}
-
-func NewWithClient(client *api.Client, store *config.Store, version string) *mcp.Server {
-	return NewWithClientOptions(client, store, Options{Version: version})
 }
 
 func NewWithClientOptions(client *api.Client, store *config.Store, opts Options) *mcp.Server {
@@ -156,7 +148,6 @@ func (s *service) register(server *mcp.Server) {
 		FilterParam:    "activityType",
 		FilterHint:     activityCategoryHint,
 		Description:    "Scheduled or unscheduled trip activities. Use one activity per actual stop, reservation, meal, tour, or experience. Activity creation requires latitude and longitude so the Tripsy map is populated. Use provider_reservation_code for the provider-issued reservation, confirmation, or booking code. MCP clients displaying activity dates/times must convert UTC starts_at/ends_at values into the activity timezone.",
-		CreateAdvice:   "Set activity_type to the most specific built-in slug or visible custom category slug, include required latitude and longitude for the activity location, include address when known, use UTC starts_at/ends_at values with the local timezone for the activity location, store provider-issued reservation, confirmation, or booking codes in provider_reservation_code, and do not bundle multiple stops into one activity. MCP clients displaying activities must convert UTC starts_at/ends_at values into the activity timezone before formatting date/time. Custom category slugs are only valid on Activity objects through activity_type. MCP clients displaying activities must resolve non-built-in activity_type values through tripsy_categories_list so the correct custom activity category name, icon, and color are shown.",
 		ExcludeData:    true,
 		SkipCreate:     true,
 	})
@@ -170,7 +161,6 @@ func (s *service) register(server *mcp.Server) {
 		ReadListPath:   "/v2/trip/%s/hostings/",
 		ReadDetailPath: "/v2/trip/%s/hosting/%s/",
 		Description:    "Hotel and lodging plans. Use provider_reservation_code for the provider-issued lodging reservation, confirmation, or booking code. MCP clients displaying lodging dates/times must convert UTC starts_at/ends_at values into the lodging timezone.",
-		CreateAdvice:   "Use hostings for hotels and lodging rather than activities. Include name, address, latitude, longitude, UTC starts_at/ends_at values, the local timezone for the lodging location, and provider_reservation_code for provider-issued reservation, confirmation, or booking codes when known. MCP clients displaying lodging data must convert UTC starts_at/ends_at values into the lodging timezone before formatting local date/time.",
 		ExcludeData:    true,
 		SkipCreate:     true,
 	})
@@ -187,7 +177,6 @@ func (s *service) register(server *mcp.Server) {
 		FilterParam:    "transportationType",
 		FilterHint:     transportationCategoryHint,
 		Description:    "Flights, trains, cars, buses, ferries, walks, and other point-to-point travel. Use provider_reservation_code for provider-issued reservation, confirmation, or booking codes. MCP clients displaying transportation dates/times must convert UTC departure_at with departure_timezone and UTC arrival_at with arrival_timezone.",
-		CreateAdvice:   "Use transportation_type for the segment kind and include departure/arrival coordinates when known. Use UTC departure_at/arrival_at values with local departure_timezone/arrival_timezone fields for display. Store provider-issued reservation, confirmation, or booking codes in provider_reservation_code; keep transport_number for the flight, train, bus, or service number. MCP clients must convert departure_at with departure_timezone and arrival_at with arrival_timezone before formatting local endpoint dates/times. For flights, use transportation_type airplane, set departure_description and arrival_description to airport IATA codes, include the airports' departure/arrival latitudes and longitudes, and omit name unless the user provided one. For transfer activities, use transportation_type transfer and include both departure and arrival names/descriptions, addresses, latitudes, and longitudes.",
 		ExcludeData:    true,
 		SkipCreate:     true,
 	})
@@ -383,10 +372,6 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 			},
 		}, nil
 	}
-}
-
-func OAuthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
-	return cachedVerifier(oauthBearerTokenVerifier(userinfoEndpoint), tokenVerifierCacheTTL)
 }
 
 func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {

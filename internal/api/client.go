@@ -24,9 +24,7 @@ type Client struct {
 
 type Response struct {
 	StatusCode int
-	Header     http.Header
 	Data       any
-	Raw        []byte
 }
 
 type Error struct {
@@ -123,9 +121,7 @@ func (c *Client) Request(ctx context.Context, method, path string, query url.Val
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
-		Header:     resp.Header,
 		Data:       parsed,
-		Raw:        raw,
 	}
 	if resp.StatusCode >= 400 {
 		return result, &Error{StatusCode: resp.StatusCode, Data: parsed, Raw: raw}

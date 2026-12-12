@@ -374,7 +374,6 @@ func parseFlags(args []string, boolFlags ...string) (*flagSet, error) {
 		if !hasValue {
 			if bools[name] {
 				value = "true"
-				hasValue = true
 			} else {
 				if i+1 >= len(args) {
 					return nil, usageError("--%s requires a value", name)
@@ -1164,7 +1163,6 @@ func validateTripCoverImageURL(payload map[string]any) error {
 }
 
 type resourceSpec struct {
-	Name           string
 	Plural         string
 	Singular       string
 	ListPath       string
@@ -1180,7 +1178,6 @@ type resourceSpec struct {
 }
 
 var hostingResource = resourceSpec{
-	Name:           "hosting",
 	Plural:         "hostings",
 	Singular:       "hosting",
 	ListPath:       "/v1/trip/%s/hostings",
@@ -1194,7 +1191,6 @@ var hostingResource = resourceSpec{
 }
 
 var activityResource = resourceSpec{
-	Name:           "activity",
 	Plural:         "activities",
 	Singular:       "activity",
 	ListPath:       "/v1/trip/%s/activities",
@@ -1210,7 +1206,6 @@ var activityResource = resourceSpec{
 }
 
 var transportationResource = resourceSpec{
-	Name:           "transportation",
 	Plural:         "transportations",
 	Singular:       "transportation",
 	ListPath:       "/v1/trip/%s/transportations",
@@ -1226,7 +1221,6 @@ var transportationResource = resourceSpec{
 }
 
 var expenseResource = resourceSpec{
-	Name:         "expense",
 	Plural:       "expenses",
 	Singular:     "expense",
 	ListPath:     "/v1/trip/%s/expenses",
