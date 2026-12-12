@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tripsyapp/cli/internal/guests"
-	"github.com/tripsyapp/cli/internal/output"
+	"github.com/tripsyapp/cli/v2/internal/guests"
+	"github.com/tripsyapp/cli/v2/internal/output"
 )
 
 var collaboratorPermissionFields = []string{

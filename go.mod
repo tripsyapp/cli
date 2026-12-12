@@ -1,4 +1,4 @@
-module github.com/tripsyapp/cli
+module github.com/tripsyapp/cli/v2
 
 go 1.27.5
 

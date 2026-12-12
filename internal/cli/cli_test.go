@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tripsyapp/cli/internal/api"
-	"github.com/tripsyapp/cli/internal/output"
+	"github.com/tripsyapp/cli/v2/internal/api"
+	"github.com/tripsyapp/cli/v2/internal/output"
 )
 
 func TestCommandsJSON(t *testing.T) {

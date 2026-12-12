@@ -14,9 +14,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tripsyapp/cli/internal/api"
-	"github.com/tripsyapp/cli/internal/config"
-	"github.com/tripsyapp/cli/internal/mcpserver"
+	"github.com/tripsyapp/cli/v2/internal/api"
+	"github.com/tripsyapp/cli/v2/internal/config"
+	"github.com/tripsyapp/cli/v2/internal/mcpserver"
 )
 
 const testResourceMetadataURL = "https://mcp.test/.well-known/oauth-protected-resource"

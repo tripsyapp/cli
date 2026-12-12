@@ -549,8 +549,8 @@ curl -fsSL https://tripsy.app/install_cli | TRIPSY_VERSION=1.2.3 bash
 Install from source with Go:
 
 ```sh
-go install github.com/tripsyapp/cli/cmd/tripsy@latest
-go install github.com/tripsyapp/cli/cmd/tripsy-mcp@latest
+go install github.com/tripsyapp/cli/v2/cmd/tripsy@latest
+go install github.com/tripsyapp/cli/v2/cmd/tripsy-mcp@latest
 ```
 
 Verify:
