@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -165,7 +166,7 @@ func TestLoadCredentialsMigratesLegacyTokenToKeychain(t *testing.T) {
 	if strings.Contains(string(raw), "legacy-token") {
 		t.Fatalf("credentials file still contains migrated token: %s", raw)
 	}
-	if got := secrets.values[tokenService+"/"+tokenAccount]; got != "legacy-token" {
+	if got := secrets.values[tokenService+"/"+store.account("https://example.com")]; got != "legacy-token" {
 		t.Fatalf("keychain token = %q, want legacy-token", got)
 	}
 }
@@ -180,10 +181,44 @@ func TestClearCredentialsDeletesKeychainTokenAndFile(t *testing.T) {
 	if err := store.ClearCredentials(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := secrets.values[tokenService+"/"+tokenAccount]; ok {
+	if _, ok := secrets.values[tokenService+"/"+store.account("https://example.com")]; ok {
 		t.Fatal("keychain token was not deleted")
 	}
 	if _, err := os.Stat(store.CredentialsPath()); !os.IsNotExist(err) {
 		t.Fatalf("credentials file stat error = %v, want not exist", err)
+	}
+}
+
+func TestProfileSelection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	secrets := &fakeSecretStore{values: map[string]string{tokenService + "/" + tokenAccount: "existing"}}
+	standard := &Store{Dir: filepath.Join(home, ".config", "tripsy-cli"), AuthBackend: "keychain", secrets: secrets}
+	profile := &Store{Dir: t.TempDir(), AuthBackend: "keychain", secrets: secrets}
+	if got, err := standard.LoadCredentials(); err != nil || got.Token != "existing" {
+		t.Fatal("default profile should keep its entry")
+	}
+	if got, err := profile.LoadCredentials(); err != nil || got.Token != "" {
+		t.Fatal("expected a separate profile")
+	}
+	if err := profile.SaveCredentials(Credentials{Token: "example", BaseURL: "https://api.test"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		base           string
+		explicit, want bool
+	}{
+		{"https://api.test/", false, true}, {"https://other.test", false, false}, {"", true, false},
+	} {
+		got, err := profile.LoadForAPI(tt.base, "https://default.test", tt.explicit)
+		if err != nil || (got.Token != "") != tt.want {
+			t.Error("unexpected credential selection")
+		}
+	}
+	if err := profile.ClearCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := standard.LoadCredentials(); err != nil || got.Token != "existing" {
+		t.Fatal("default entry changed")
 	}
 }

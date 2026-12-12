@@ -598,3 +598,38 @@ func TestCLIRejectsSubscriptionUpdatesIncludingRawAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginUsesEffectiveBaseAndLogoutClearsLocalState(t *testing.T) {
+	t.Setenv("TRIPSY_PASSWORD", "")
+	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
+	t.Setenv("TRIPSY_CONFIG_DIR", t.TempDir())
+	t.Setenv("TRIPSY_TOKEN", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth" {
+			w.Write([]byte(`{"token":"example"}`))
+			return
+		}
+		if r.URL.Path != "/auth/logout/" {
+			t.Error("unexpected route")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	t.Setenv("TRIPSY_API_BASE", server.URL)
+	if Run([]string{"auth", "login", "--username", "sample"}, strings.NewReader("example\n"), io.Discard, io.Discard) != 0 {
+		t.Fatal("login failed")
+	}
+	saved, err := os.ReadFile(filepath.Join(os.Getenv("TRIPSY_CONFIG_DIR"), "credentials.json"))
+	if err != nil || !bytes.Contains(saved, []byte(server.URL)) {
+		t.Fatal("login did not save the effective API base")
+	}
+	t.Setenv("TRIPSY_API_BASE", "")
+	var stderr bytes.Buffer
+	if Run([]string{"auth", "logout"}, nil, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "local credentials cleared") {
+		t.Fatal("expected partial logout result")
+	}
+	var out bytes.Buffer
+	if Run([]string{"auth", "status"}, nil, &out, io.Discard) != 0 || !strings.Contains(out.String(), `"authenticated": false`) {
+		t.Fatal("expected local logout")
+	}
+}
