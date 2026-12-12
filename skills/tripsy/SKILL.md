@@ -402,11 +402,11 @@ Expenses:
 ```sh
 tripsy expenses list --trip TRIP_ID --json
 tripsy expenses show --trip TRIP_ID EXPENSE_ID --json
-tripsy expenses create --trip TRIP_ID --title Dinner --price 78.5 --currency EUR --date 2026-06-03T20:00:00Z --json
+tripsy expenses create --trip TRIP_ID --title Dinner --price 78.5 --currency EUR --date 2026-06-03 --json
 tripsy expenses update --trip TRIP_ID EXPENSE_ID --price 82 --json
 ```
 
-Expense fields: `title`, `date`, `price`, and `currency`.
+Expenses accept `title`, `date`, `price`, and `currency`. Use `YYYY-MM-DD` for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
 Move an itinerary item to another trip:
 

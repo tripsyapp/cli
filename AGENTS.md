@@ -32,6 +32,7 @@ Use this file when an agent is creating or maintaining Tripsy itinerary data thr
 - Create one item per actual stop, reservation, meal, tour, or activity. Do not bundle multiple places into one activity.
 - Use `provider_reservation_code` on activities, hostings, and transportations for the provider-issued reservation, confirmation, or booking code for that item.
 - For transportation, keep `transport_number` for the flight, train, bus, or service number; use `provider_reservation_code` for the booking or confirmation code.
+- For expenses, send `date` as `YYYY-MM-DD` without a time or time zone.
 - Use start and end times when possible. Send all timed values as UTC ISO-8601 strings. Always set the local IANA `timezone` for the activity or lodging location, and `departure_timezone`/`arrival_timezone` for transportation endpoints.
 - When displaying activity or lodging dates/times from MCP data, convert UTC `starts_at` and `ends_at` into the item's `timezone` before formatting local date/time.
 - When displaying transportation dates/times from MCP data, convert UTC `departure_at` with `departure_timezone` and UTC `arrival_at` with `arrival_timezone`; do not apply one endpoint's timezone to the other endpoint unless the fields explicitly match.

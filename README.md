@@ -129,12 +129,14 @@ tripsy activities list --trip 42
 tripsy activities create --trip 42 --name "Colosseum Tour" --activity-type tour --starts-at 2026-06-03T09:00:00Z --ends-at 2026-06-03T11:00:00Z --timezone Europe/Rome --address "Piazza del Colosseo, 1, 00184 Rome, Italy" --latitude 41.8902 --longitude 12.4922
 tripsy hostings create --trip 42 --name "Hotel Eden" --starts-at 2026-06-01T14:00:00Z --ends-at 2026-06-05T11:00:00Z --timezone Europe/Rome
 tripsy transportations create --trip 42 --name "Flight to Rome" --transportation-type airplane --departure-description JFK --arrival-description FCO
-tripsy expenses create --trip 42 --title Dinner --price 78.5 --currency EUR --date 2026-06-03T20:00:00Z
+tripsy expenses create --trip 42 --title Dinner --price 78.5 --currency EUR --date 2026-06-03
 tripsy categories create --name "Golf Clubs" --slug golf-clubs --icon-name golf --color AABBCC
 tripsy documents upload boarding-pass.pdf --trip 42 --parent transportation:303
 tripsy request GET /v1/me --json
 tripsy doctor --verbose
 ```
+
+When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 
