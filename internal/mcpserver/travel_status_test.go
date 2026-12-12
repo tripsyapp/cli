@@ -81,3 +81,21 @@ func TestGuestToolAuthenticationAndAPIErrors(t *testing.T) {
 		t.Fatalf("expected permission error, got %s", toolText(res))
 	}
 }
+
+func TestDeletedTripsList(t *testing.T) {
+	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/trips/" || r.URL.Query().Get("deleted") != "true" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		w.Write([]byte(`{"count":2,"results":[{"id":1},{"id":2}]}`))
+	}))
+	defer cleanup()
+	args := map[string]any{"deleted": true}
+	res := callTool(t, session, "tripsy_trips_list", args)
+	if res.IsError || len(structuredMap(t, res)["data"].(map[string]any)["results"].([]any)) != 2 {
+		t.Fatalf("expected both IDs, got %s", toolText(res))
+	}
+	if callTool(t, session, "tripsy_trips_following_list", args).IsError {
+		t.Fatal("expected unfiltered deleted IDs")
+	}
+}
