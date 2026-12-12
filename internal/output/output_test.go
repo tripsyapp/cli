@@ -75,3 +75,24 @@ func TestRenderErrorJSONEnvelope(t *testing.T) {
 		t.Fatalf("Error = %q, want bad token", envelope.Error)
 	}
 }
+
+func TestRenderFormatsOnlyTerminalOutput(t *testing.T) {
+	var out bytes.Buffer
+	calls := 0
+	result := Result{Data: 42, FormatHuman: func() string { calls++; return "formatted" }}
+	for _, opts := range []Options{{}, {JSON: true, IsTerminal: true}, {Quiet: true, IsTerminal: true}} {
+		if err := Render(&out, opts, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 0 {
+		t.Fatal("unexpected terminal formatting")
+	}
+	out.Reset()
+	if err := Render(&out, Options{IsTerminal: true}, result); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || out.String() != "formatted\n" {
+		t.Fatalf("calls=%d output=%q", calls, out.String())
+	}
+}
