@@ -2,58 +2,54 @@ package terminal
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"os/signal"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 func ReadPassword(r io.Reader) (string, bool, error) {
-	file, interactive := r.(*os.File)
-	var restore func()
-	hidden := false
-	if interactive && isTerminal(file) {
-		if cleanup, ok := disableEcho(file); ok {
-			restore = cleanup
-			hidden = true
+	if file, ok := r.(*os.File); ok {
+		fd := int(file.Fd())
+		if term.IsTerminal(fd) {
+			password, err := readHidden(fd)
+			return string(password), true, err
+		}
+		info, err := file.Stat()
+		if err != nil {
+			return "", false, err
+		}
+		if info.Mode()&os.ModeCharDevice != 0 {
+			return "", false, os.ErrInvalid
 		}
 	}
-	if restore != nil {
-		defer restore()
-	}
-
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && err != io.EOF {
-		return "", hidden, err
+		return "", false, err
 	}
-	return strings.TrimRight(line, "\r\n"), hidden, nil
+	return strings.TrimRight(line, "\r\n"), false, nil
 }
 
-func isTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	return err == nil && (info.Mode()&os.ModeCharDevice) != 0
-}
-
-func disableEcho(file *os.File) (func(), bool) {
-	if err := runStty(file, "-echo"); err != nil {
-		return nil, false
+// Restore the original terminal flags even when an interrupt terminates the CLI.
+func readHidden(fd int) ([]byte, error) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
 	}
-	return func() {
-		_ = runStty(file, "echo")
-	}, true
-}
-
-func runStty(file *os.File, arg string) error {
-	switch arg {
-	case "-echo", "echo":
-	default:
-		return fmt.Errorf("unsupported stty argument %q", arg)
-	}
-	// #nosec G204 -- stty is a fixed executable and arg is restricted above.
-	cmd := exec.Command("stty", arg)
-	cmd.Stdin = file
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
-	return cmd.Run()
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-interrupt:
+			_ = term.Restore(fd, state)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	return term.ReadPassword(fd)
 }
