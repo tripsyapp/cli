@@ -1706,6 +1706,18 @@ func (a *app) documents(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if file := fs.String("receipt-file"); file != "" {
+			path := documentAttachPath(tripID, parentType, parentID)
+			payload, err := loadReceipt(file, a.client.BaseURL, path)
+			if err != nil {
+				return err
+			}
+			resp, err := a.client.Request(ctx, "POST", path, nil, payload)
+			if err != nil {
+				return err
+			}
+			return a.render(output.Result{Data: resp.Data, Summary: "Document attached", Human: "Document attached. Remove the temporary receipt file.\n"})
+		}
 		payload, err := buildPayload(fs, documentFields)
 		if err != nil {
 			return err
@@ -1773,8 +1785,8 @@ func (a *app) uploadDocument(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if info.IsDir() {
-		return usageError("documents upload requires a file, not a directory")
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 100<<20 {
+		return usageError("documents upload requires a regular file between 1 byte and 100 MiB")
 	}
 
 	contentType := firstNonEmpty(fs.String("file-type"), fs.String("content-type"), mime.TypeByExtension(filepath.Ext(filePath)), "application/octet-stream")
@@ -1792,12 +1804,15 @@ func (a *app) uploadDocument(ctx context.Context, args []string) error {
 		return err
 	}
 	uploadInfo := objectMap(uploadResp.Data)
-	uploadURL := fmt.Sprint(uploadInfo["upload_url"])
-	if uploadURL == "" || uploadURL == "<nil>" {
-		return errors.New("storage upload response did not include upload_url")
+	uploadURL, _ := uploadInfo["upload_url"].(string)
+	bucket, _ := uploadInfo["bucket"].(string)
+	key, _ := uploadInfo["object_key"].(string)
+	receipt, _ := uploadInfo["upload_token"].(string)
+	if uploadInfo["visibility"] != "private" || uploadInfo["method"] != "PUT" || strings.TrimSpace(receipt) == "" || strings.TrimSpace(key) == "" || strings.HasPrefix(key, "/") || strings.Contains(key, "://") {
+		return errors.New("invalid private document upload receipt")
 	}
 	headers := mapString(uploadInfo["headers"])
-	if err := a.client.UploadFile(ctx, uploadURL, headers, filePath); err != nil {
+	if err := a.client.UploadFile(ctx, uploadURL, bucket, headers, filePath); err != nil {
 		return err
 	}
 
@@ -1809,9 +1824,16 @@ func (a *app) uploadDocument(ctx context.Context, args []string) error {
 		"title":        title,
 		"description":  fs.String("description"),
 	}
-	attachResp, err := a.client.Request(ctx, "POST", documentAttachPath(tripID, parentType, parentID), nil, attachPayload)
+	path := documentAttachPath(tripID, parentType, parentID)
+	attachResp, err := a.client.Request(ctx, "POST", path, nil, attachPayload)
 	if err != nil {
-		return err
+		if file := fs.String("receipt-file"); file != "" {
+			if saveErr := saveReceipt(file, a.client.BaseURL, path, attachPayload); saveErr != nil {
+				return fmt.Errorf("file uploaded but attachment failed and receipt could not be saved: %w", saveErr)
+			}
+			return errors.New("file uploaded but attachment failed. Check the destination before retrying documents attach with the same parent and --receipt-file")
+		}
+		return fmt.Errorf("file uploaded but attachment failed: %w", err)
 	}
 	return a.render(output.Result{Data: attachResp.Data, Summary: "Document uploaded", Human: formatObject("Uploaded document", attachResp.Data, "id", "title", "file_type", "url")})
 }

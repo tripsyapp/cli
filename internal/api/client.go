@@ -202,7 +202,7 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 	return resp, nil
 }
 
-func (c *Client) UploadFile(ctx context.Context, uploadURL string, headers map[string]string, filePath string) error {
+func (c *Client) UploadFile(ctx context.Context, uploadURL, bucket string, headers map[string]string, filePath string) error {
 	// #nosec G304 -- filePath is the explicit user-selected file for the upload command.
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -215,31 +215,19 @@ func (c *Client) UploadFile(ctx context.Context, uploadURL string, headers map[s
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, file)
-	if err != nil {
-		return err
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 100<<20 {
+		return fmt.Errorf("document must be a regular file between 1 byte and 100 MiB")
 	}
-	req.ContentLength = info.Size()
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		raw, _ := io.ReadAll(resp.Body)
-		return &Error{StatusCode: resp.StatusCode, Raw: raw}
-	}
-	return nil
+	return c.uploadDocument(ctx, uploadURL, bucket, headers, file, info.Size())
 }
 
 // UploadDocumentBytes sends explicit content only to an API-issued S3 document URL.
 // It never uses the Tripsy Authorization header or follows upload redirects.
 func (c *Client) UploadDocumentBytes(ctx context.Context, uploadURL, bucket string, headers map[string]string, content []byte) error {
+	return c.uploadDocument(ctx, uploadURL, bucket, headers, bytes.NewReader(content), int64(len(content)))
+}
+
+func (c *Client) uploadDocument(ctx context.Context, uploadURL, bucket string, headers map[string]string, body io.Reader, size int64) error {
 	u, err := url.Parse(uploadURL)
 	if err != nil {
 		return fmt.Errorf("invalid document upload URL")
@@ -252,17 +240,17 @@ func (c *Client) UploadDocumentBytes(ctx context.Context, uploadURL, bucket stri
 	if u.Query().Get("X-Amz-Signature") == "" {
 		return fmt.Errorf("document upload URL must be presigned")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), bytes.NewReader(content))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
 	if err != nil {
 		return err
 	}
-	request.ContentLength = int64(len(content))
+	request.ContentLength = size
 	for key, value := range headers {
 		switch strings.ToLower(key) {
 		case "content-type":
 			request.Header.Set(key, value)
 		case "content-length":
-			if value != fmt.Sprint(len(content)) {
+			if value != fmt.Sprint(size) {
 				return fmt.Errorf("upload size does not match the signed content length")
 			}
 		default:
@@ -275,7 +263,10 @@ func (c *Client) UploadDocumentBytes(ctx context.Context, uploadURL, bucket stri
 	}
 	response, err := uploadClient.Do(request)
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("private document upload failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
