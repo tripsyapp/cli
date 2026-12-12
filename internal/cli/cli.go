@@ -557,49 +557,6 @@ func results(data any) []any {
 	return nil
 }
 
-func filterTripList(data any, currentUserID string, travelling bool) {
-	root, ok := data.(map[string]any)
-	if !ok {
-		return
-	}
-	items, ok := root["results"].([]any)
-	if !ok {
-		return
-	}
-	filtered := make([]any, 0, len(items))
-	for _, item := range items {
-		if tripUserTravelling(item, currentUserID) == travelling {
-			filtered = append(filtered, item)
-		}
-	}
-	root["results"] = filtered
-	root["count"] = len(filtered)
-}
-
-func tripUserTravelling(item any, currentUserID string) bool {
-	trip, ok := item.(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, guest := range anySlice(trip["guests"]) {
-		guestMap, ok := guest.(map[string]any)
-		if !ok || scalarString(guestMap["id"]) != currentUserID {
-			continue
-		}
-		permissions, _ := guestMap["permissions"].(map[string]any)
-		if value, ok := permissions["is_travelling"].(bool); ok {
-			return value
-		}
-		return true
-	}
-	return scalarString(trip["owner"]) == currentUserID
-}
-
-func anySlice(value any) []any {
-	items, _ := value.([]any)
-	return items
-}
-
 func valueString(item any, key string) string {
 	object, ok := item.(map[string]any)
 	if !ok {
@@ -610,35 +567,6 @@ func valueString(item any, key string) string {
 		return ""
 	}
 	return fmt.Sprint(value)
-}
-
-func scalarString(value any) string {
-	switch typed := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return strings.TrimSpace(typed)
-	case json.Number:
-		return typed.String()
-	case float64:
-		return fmt.Sprintf("%.0f", typed)
-	case float32:
-		return fmt.Sprintf("%.0f", typed)
-	case int:
-		return fmt.Sprint(typed)
-	case int64:
-		return fmt.Sprint(typed)
-	case int32:
-		return fmt.Sprint(typed)
-	case uint:
-		return fmt.Sprint(typed)
-	case uint64:
-		return fmt.Sprint(typed)
-	case uint32:
-		return fmt.Sprint(typed)
-	default:
-		return strings.TrimSpace(fmt.Sprint(typed))
-	}
 }
 
 func formatObjects(title string, data any, columns ...string) string {
@@ -994,6 +922,14 @@ func (a *app) me(ctx context.Context, args []string) error {
 	}
 }
 
+func (a *app) deletedTrips(ctx context.Context, fs *flagSet) error {
+	resp, err := a.client.RequestAllPages(ctx, "GET", "/v2/trips/", api.TripListQuery(commonListQuery(fs)), nil)
+	if err != nil {
+		return err
+	}
+	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d deleted trip IDs across all travel statuses", len(results(resp.Data))), Human: formatObjects("Deleted trip IDs", resp.Data, "id")})
+}
+
 func (a *app) trips(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1008,6 +944,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if fs.Bool("deleted") {
+			return a.deletedTrips(ctx, fs)
+		}
 		query := api.TripListQuery(commonListQuery(fs))
 		resp, err := a.client.RequestAllPages(ctx, "GET", "/v2/trips/", query, nil)
 		if err != nil {
@@ -1017,7 +956,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		filterTripList(resp.Data, userID, true)
+		api.FilterTripList(resp.Data, userID, true)
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: fmt.Sprintf("%d trips", len(results(resp.Data))),
@@ -1034,6 +973,9 @@ func (a *app) trips(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if fs.Bool("deleted") {
+			return a.deletedTrips(ctx, fs)
+		}
 		query := api.TripListQuery(commonListQuery(fs))
 		resp, err := a.client.RequestAllPages(ctx, "GET", "/v2/trips/", query, nil)
 		if err != nil {
@@ -1043,7 +985,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		filterTripList(resp.Data, userID, false)
+		api.FilterTripList(resp.Data, userID, false)
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: fmt.Sprintf("%d following trips", len(results(resp.Data))),
@@ -2242,6 +2184,7 @@ func commandCatalog() []commandSpec {
 			Examples: []string{
 				"tripsy trips list",
 				"tripsy trips following",
+				"tripsy trips list --deleted",
 				"tripsy trips create --name Italy --starts-at 2026-06-01 --ends-at 2026-06-15 --timezone Europe/Rome --cover-image-url 'https://images.unsplash.com/photo-1529260830199-42c24126f198?ixlib=rb-4.1.0'",
 				"tripsy trips update 42 --description 'Summer vacation'",
 			},
