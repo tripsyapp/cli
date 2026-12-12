@@ -795,9 +795,9 @@ func TestOAuthBearerTokenVerifierValidatesUserinfo(t *testing.T) {
 	}))
 	defer userinfoServer.Close()
 
-	info, err := OAuthBearerTokenVerifier(userinfoServer.URL)(testContext(t), "valid-oauth-token", httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	info, err := oauthBearerTokenVerifier(userinfoServer.URL)(testContext(t), "valid-oauth-token", httptest.NewRequest(http.MethodPost, "/mcp", nil))
 	if err != nil {
-		t.Fatalf("OAuthBearerTokenVerifier() failed: %v", err)
+		t.Fatalf("oauthBearerTokenVerifier() failed: %v", err)
 	}
 	if info.UserID != "user-uuid" {
 		t.Fatalf("UserID = %q, want user-uuid", info.UserID)
