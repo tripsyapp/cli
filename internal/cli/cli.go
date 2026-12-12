@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tripsyapp/cli/internal/api"
-	"github.com/tripsyapp/cli/internal/config"
-	"github.com/tripsyapp/cli/internal/coverimage"
-	"github.com/tripsyapp/cli/internal/output"
-	"github.com/tripsyapp/cli/internal/terminal"
+	"github.com/tripsyapp/cli/v2/internal/api"
+	"github.com/tripsyapp/cli/v2/internal/config"
+	"github.com/tripsyapp/cli/v2/internal/coverimage"
+	"github.com/tripsyapp/cli/v2/internal/output"
+	"github.com/tripsyapp/cli/v2/internal/terminal"
 )
 
 type app struct {

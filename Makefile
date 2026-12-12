@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "")
 DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-LDFLAGS := -s -w -X github.com/tripsyapp/cli/internal/cli.Version=$(VERSION) -X github.com/tripsyapp/cli/internal/cli.Commit=$(COMMIT) -X github.com/tripsyapp/cli/internal/cli.Date=$(DATE)
+LDFLAGS := -s -w -X github.com/tripsyapp/cli/v2/internal/cli.Version=$(VERSION) -X github.com/tripsyapp/cli/v2/internal/cli.Commit=$(COMMIT) -X github.com/tripsyapp/cli/v2/internal/cli.Date=$(DATE)
 GO_PACKAGES ?= ./...
 GO_FORMAT_PATHS ?= ./cmd ./internal
 

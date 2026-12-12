@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tripsyapp/cli/internal/output"
+	"github.com/tripsyapp/cli/v2/internal/output"
 )
 
 func (a *app) guests(ctx context.Context, args []string) error {

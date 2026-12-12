@@ -20,8 +20,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-	"github.com/tripsyapp/cli/internal/cli"
-	"github.com/tripsyapp/cli/internal/mcpserver"
+	"github.com/tripsyapp/cli/v2/internal/cli"
+	"github.com/tripsyapp/cli/v2/internal/mcpserver"
 )
 
 const (

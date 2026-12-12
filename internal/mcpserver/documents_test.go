@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tripsyapp/cli/internal/api"
-	"github.com/tripsyapp/cli/internal/config"
+	"github.com/tripsyapp/cli/v2/internal/api"
+	"github.com/tripsyapp/cli/v2/internal/config"
 )
 
 func TestDocumentReadAndMutationRouting(t *testing.T) {

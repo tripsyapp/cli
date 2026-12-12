@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/tripsyapp/cli/internal/cli"
+	"github.com/tripsyapp/cli/v2/internal/cli"
 )
 
 func main() {

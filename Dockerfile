@@ -11,7 +11,7 @@ ARG VERSION=dev
 ARG COMMIT=
 ARG DATE=
 RUN CGO_ENABLED=0 GOOS=linux go build \
-	-ldflags "-s -w -X github.com/tripsyapp/cli/internal/cli.Version=${VERSION} -X github.com/tripsyapp/cli/internal/cli.Commit=${COMMIT} -X github.com/tripsyapp/cli/internal/cli.Date=${DATE}" \
+	-ldflags "-s -w -X github.com/tripsyapp/cli/v2/internal/cli.Version=${VERSION} -X github.com/tripsyapp/cli/v2/internal/cli.Commit=${COMMIT} -X github.com/tripsyapp/cli/v2/internal/cli.Date=${DATE}" \
 	-o /tripsy-mcp ./cmd/tripsy-mcp
 
 FROM alpine:3.25

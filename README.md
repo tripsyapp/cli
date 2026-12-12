@@ -29,8 +29,8 @@ The installer downloads the latest release, verifies checksums, installs `tripsy
 Install with Go:
 
 ```sh
-go install github.com/tripsyapp/cli/cmd/tripsy@latest
-go install github.com/tripsyapp/cli/cmd/tripsy-mcp@latest
+go install github.com/tripsyapp/cli/v2/cmd/tripsy@latest
+go install github.com/tripsyapp/cli/v2/cmd/tripsy-mcp@latest
 ```
 
 Install a specific release:
@@ -548,7 +548,7 @@ make vulncheck
 This module is published as:
 
 ```text
-github.com/tripsyapp/cli
+github.com/tripsyapp/cli/v2
 ```
 
 If the GitHub repository path changes, update `go.mod` and the `go install` command above before tagging a release.
