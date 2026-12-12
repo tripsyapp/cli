@@ -64,3 +64,30 @@ func TestCollaboratorUpdateMeDoesNotWriteWithoutIdentity(t *testing.T) {
 		t.Fatalf("expected missing identity error, got %v", err)
 	}
 }
+
+func TestDeletedTripIDs(t *testing.T) {
+	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/trips/" || r.URL.Query().Get("deleted") != "true" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "2" {
+			w.Write([]byte(`{"results":[{"id":2}]}`))
+			return
+		}
+		if r.URL.Query().Get("fields") != "id" {
+			t.Error("expected id projection")
+		}
+		w.Write([]byte(`{"count":2,"results":[{"id":1}],"next":"/v2/trips/?deleted=true&page=2"}`))
+	})
+	defer cleanup()
+	if err := a.trips(t.Context(), []string{"list", "--deleted", "--fields", "name"}); err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Data struct{ Results []any } }
+	if err := json.Unmarshal(a.stdout.(*bytes.Buffer).Bytes(), &out); err != nil || len(out.Data.Results) != 2 {
+		t.Fatalf("expected both pages, got %s", a.stdout)
+	}
+	if err := a.trips(t.Context(), []string{"following", "--deleted"}); err != nil {
+		t.Fatal(err)
+	}
+}

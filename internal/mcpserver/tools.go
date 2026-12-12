@@ -17,9 +17,9 @@ const activityCategoryHint = "Built-in activity_type slugs for Activity objects:
 
 const transportationCategoryHint = api.TransportationTypeGuidance
 
-const tripTravellingAndDateHint = "Trip list results include trips where the authenticated user is travelling: owned trips and shared trips with current-user is_travelling permission. For trip dates, has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if those fields are present."
+const tripTravellingAndDateHint = "With deleted=true, return all deleted IDs regardless of travel status. Active trip list results include trips where the authenticated user is travelling: owned trips and shared trips with current-user is_travelling permission. For trip dates, has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if those fields are present."
 
-const tripFollowingAndDateHint = "Following trip list results include trips the authenticated user follows but is not travelling on, based on current-user is_travelling permission. For trip dates, has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if those fields are present."
+const tripFollowingAndDateHint = "With deleted=true, return all deleted IDs regardless of travel status. Following trip list results include trips the authenticated user follows but is not travelling on, based on current-user is_travelling permission. For trip dates, has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if those fields are present."
 
 type emptyInput struct{}
 
@@ -429,6 +429,9 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
 	}
+	if in.Deleted {
+		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in), nil, "All deleted trip IDs, regardless of travel status"))
+	}
 	meResp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 	if err != nil {
 		return nil, nil, err
@@ -441,7 +444,7 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err != nil {
 		return nil, nil, err
 	}
-	filterTripList(resp.Data, currentUserID, travelling)
+	api.FilterTripList(resp.Data, currentUserID, travelling)
 	return toolOutput(envelope(resp, summary), nil)
 }
 
@@ -831,49 +834,6 @@ func (spec resourceSpec) formatReadListPath(tripID string) string {
 func (spec resourceSpec) formatReadDetailPath(tripID, id string) string {
 	path := firstNonEmpty(spec.ReadDetailPath, spec.DetailPath)
 	return fmt.Sprintf(path, tripID, id)
-}
-
-func filterTripList(data any, currentUserID string, travelling bool) {
-	root, ok := data.(map[string]any)
-	if !ok {
-		return
-	}
-	items, ok := root["results"].([]any)
-	if !ok {
-		return
-	}
-	filtered := make([]any, 0, len(items))
-	for _, item := range items {
-		if tripUserTravelling(item, currentUserID) == travelling {
-			filtered = append(filtered, item)
-		}
-	}
-	root["results"] = filtered
-	root["count"] = len(filtered)
-}
-
-func tripUserTravelling(item any, currentUserID string) bool {
-	trip, ok := item.(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, guest := range anySlice(trip["guests"]) {
-		guestMap, ok := guest.(map[string]any)
-		if !ok || scalarString(guestMap["id"]) != currentUserID {
-			continue
-		}
-		permissions, _ := guestMap["permissions"].(map[string]any)
-		if value, ok := permissions["is_travelling"].(bool); ok {
-			return value
-		}
-		return true
-	}
-	return scalarString(trip["owner"]) == currentUserID
-}
-
-func anySlice(value any) []any {
-	items, _ := value.([]any)
-	return items
 }
 
 func valueString(item any, key string) string {

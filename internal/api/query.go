@@ -46,6 +46,11 @@ func TripDataQuery(query url.Values) url.Values {
 // TripListQuery keeps the fields needed to filter travel status and display dates
 // available, even when the caller selects or excludes specific fields.
 func TripListQuery(query url.Values) url.Values {
+	if query.Get("deleted") == "true" {
+		query.Set("fields", "id")
+		query.Del("fields!")
+		return query
+	}
 	fields := []string{"owner", "guests", "has_dates", "starts_at", "ends_at"}
 	if query.Get("fields") != "" {
 		query.Set("fields", JoinFields(slices.Concat(query["fields"], fields)))
