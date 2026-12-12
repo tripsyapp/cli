@@ -14,6 +14,7 @@ Prefer the connected, typed Tripsy tools. Local CLI commands in the bundled Trip
 - Inspect existing trips and items before making changes so you can update the intended records and avoid duplicates.
 - Set trip dates for day-by-day plans. Treat `has_dates` as authoritative; ignore returned dates when it is `false`.
 - Create one item per actual stop, reservation, meal, tour, or activity. Use hostings for lodging and transportations for point-to-point movement, including transfers.
+- For expenses, send `date` as `YYYY-MM-DD` without a time or time zone.
 - Send timed values as UTC ISO-8601 strings with the appropriate local IANA timezone. Display activity and lodging times in the item's timezone, and transportation times in each endpoint's own timezone.
 - Include coordinates for every activity, and known addresses and coordinates for lodging and transportation endpoints.
 - Use documented built-in activity categories or visible custom categories. Resolve unfamiliar activity slugs with `tripsy_categories_list`; use only documented transportation slugs for transportations.
