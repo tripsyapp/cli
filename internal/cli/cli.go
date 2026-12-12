@@ -153,6 +153,8 @@ func (a *app) execute(ctx context.Context) error {
 		return a.guests(ctx, a.args[1:])
 	case "emails", "email":
 		return a.emails(ctx, a.args[1:])
+	case "booking-emails":
+		return a.attachmentRead(ctx, "emails", a.args[1:])
 	case "inbox":
 		return a.inbox(ctx, a.args[1:])
 	case "documents", "document", "docs":
@@ -1405,6 +1407,9 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if err != nil {
 			return err
 		}
+		if spec.Singular == "expense" {
+			return a.render(output.Result{Data: resp.Data, Summary: "expense " + id, Human: formatFullObject("Expense", resp.Data, spec.DetailFields...)})
+		}
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: spec.Singular + " " + id,
@@ -1654,10 +1659,12 @@ func (a *app) documents(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return usageError("documents requires a subcommand: get, update, attach, upload, delete")
+		return usageError("documents requires a subcommand: list, show, get, update, attach, upload, delete")
 	}
 
 	switch args[0] {
+	case "list", "ls", "show":
+		return a.attachmentRead(ctx, "documents", args)
 	case "get", "download-url":
 		fs, err := parseFlags(args[1:])
 		if err != nil {
@@ -1927,27 +1934,70 @@ func parentFromFlags(fs *flagSet, tripID string) (string, string, error) {
 	}
 	switch parentType {
 	case "trip", "activity", "hosting", "transportation":
+		if parentType == "trip" && parentID != tripID {
+			return "", "", usageError("trip parent must match --trip")
+		}
 		return parentType, parentID, nil
 	default:
 		return "", "", usageError("unsupported document parent type %q", parentType)
 	}
 }
 
-func documentAttachPath(tripID, parentType, parentID string) string {
-	tripID = apiPathSegment(tripID)
-	parentID = apiPathSegment(parentID)
-	switch parentType {
-	case "trip":
-		return "/v1/trip/" + tripID + "/documents"
-	case "activity":
-		return "/v1/trip/" + tripID + "/activity/" + parentID + "/documents"
-	case "hosting":
-		return "/v1/trip/" + tripID + "/hosting/" + parentID + "/documents"
-	case "transportation":
-		return "/v1/trip/" + tripID + "/transportation/" + parentID + "/documents"
-	default:
-		return "/v1/trip/" + tripID + "/documents"
+func (a *app) attachmentRead(ctx context.Context, resource string, args []string) error {
+	if err := requireToken(a.client); err != nil {
+		return err
 	}
+	if len(args) == 0 || (args[0] != "list" && args[0] != "ls" && args[0] != "show") {
+		return usageError("use list or show with --trip")
+	}
+	fs, err := parseFlags(args[1:])
+	if err != nil {
+		return err
+	}
+	for flag := range fs.values {
+		if flag != "trip" && flag != "in" && flag != "parent" {
+			return usageError("unsupported flag --%s", flag)
+		}
+	}
+	tripID := fs.TripID()
+	if tripID == "" {
+		return usageError("--trip is required")
+	}
+	parent, id, err := parentFromFlags(fs, tripID)
+	if err != nil {
+		return err
+	}
+	path := attachmentPath("v2", tripID, parent, id, resource)
+	if args[0] == "show" {
+		if len(fs.positionals) != 1 || strings.TrimSpace(fs.positionals[0]) == "" {
+			return usageError("show requires one attachment id")
+		}
+		resp, err := a.client.Request(ctx, "GET", path+"/"+apiPathSegment(fs.positionals[0]), nil, nil)
+		if err != nil {
+			return err
+		}
+		return a.render(output.Result{Data: resp.Data, Summary: "Attached " + strings.TrimSuffix(resource, "s")})
+	}
+	if len(fs.positionals) != 0 {
+		return usageError("list takes no attachment id")
+	}
+	resp, err := a.client.RequestAllPages(ctx, "GET", path, nil, nil)
+	if err != nil {
+		return err
+	}
+	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(results(resp.Data)), resource)})
+}
+
+func documentAttachPath(tripID, parentType, parentID string) string {
+	return attachmentPath("v1", tripID, parentType, parentID, "documents")
+}
+
+func attachmentPath(version, tripID, parentType, parentID, resource string) string {
+	base := "/" + version + "/trip/" + apiPathSegment(tripID)
+	if parentType != "trip" {
+		base += "/" + parentType + "/" + apiPathSegment(parentID)
+	}
+	return base + "/" + resource
 }
 
 func mapString(value any) map[string]string {
@@ -2298,6 +2348,13 @@ func commandCatalog() []commandSpec {
 			Examples:    []string{"tripsy emails add work@example.com"},
 		},
 		{
+			Name:        "booking-emails",
+			Usage:       "tripsy booking-emails <list|show> --trip ID [--parent type:id]",
+			Summary:     "Read booking emails attached to a trip or itinerary item.",
+			Subcommands: []string{"list", "show"},
+			Examples:    []string{"tripsy booking-emails list --trip 42", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
+		},
+		{
 			Name:        "inbox",
 			Usage:       "tripsy inbox <list|show|update|delete>",
 			Summary:     "Review automation emails that still need manual handling.",
@@ -2306,9 +2363,9 @@ func commandCatalog() []commandSpec {
 		},
 		{
 			Name:        "documents",
-			Usage:       "tripsy documents <get|update|attach|upload|delete>",
+			Usage:       "tripsy documents <list|show|get|update|attach|upload|delete>",
 			Summary:     "Get download URLs, move documents, attach links, and upload files.",
-			Subcommands: []string{"get", "update", "attach", "upload", "delete"},
+			Subcommands: []string{"list", "show", "get", "update", "attach", "upload", "delete"},
 			Examples: []string{
 				"tripsy documents get 280258",
 				"tripsy documents attach --trip 42 --url https://tripsy.app --title Tripsy",
