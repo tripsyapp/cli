@@ -6,8 +6,8 @@ runs:
     - name: Download and verify mcp-publisher
       shell: bash
       env:
-        MCP_PUBLISHER_VERSION: v1.8.33
-        MCP_PUBLISHER_SHA256: 826bc9bcb14468966d32860c3009b1f47457ada2a07315d33e7a48efebb423d2
+        MCP_PUBLISHER_VERSION: v1.8.34
+        MCP_PUBLISHER_SHA256: 30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692
       run: |
         set -euo pipefail
 
