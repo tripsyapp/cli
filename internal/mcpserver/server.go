@@ -93,7 +93,14 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 		Title:      serverTitle,
 		Version:    opts.Version,
 		WebsiteURL: "https://tripsy.app",
-	}, nil)
+	}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Logging: &mcp.LoggingCapabilities{},
+			// Tools are fixed at startup. The SDK otherwise advertises listChanged,
+			// inviting clients to hold open subscriptions that can never fire.
+			Tools: &mcp.ToolCapabilities{ListChanged: false},
+		},
+	})
 	s.register(server)
 	return server
 }

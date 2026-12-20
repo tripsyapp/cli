@@ -64,6 +64,10 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 					t.Fatalf("anonymous Connect: %v", err)
 				}
 				defer session.Close()
+				caps := session.InitializeResult().Capabilities
+				if caps.Tools == nil || caps.Tools.ListChanged {
+					t.Fatalf("expected a static tool catalog, got %+v", caps.Tools)
+				}
 				tools, err := session.ListTools(testContext(t), nil)
 				if err != nil {
 					t.Fatalf("anonymous ListTools: %v", err)
@@ -102,6 +106,47 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Clients that cached an earlier capability announcement may still ask to listen.
+func TestStaticToolSubscriptionCompletes(t *testing.T) {
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"alice"}`)
+	}))
+	defer apiServer.Close()
+	hosted := newDiscoveryTestServer(t, apiServer.URL, true)
+	defer hosted.Close()
+
+	const body = `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{
+        "_meta":{
+            "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},
+            "io.modelcontextprotocol/clientCapabilities":{}
+        },
+        "notifications":{"toolsListChanged":true}
+    }}`
+	req, err := http.NewRequestWithContext(testContext(t), http.MethodPost, hosted.URL+"/", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer alice")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
+	res, err := hosted.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("subscription did not complete: %v, received %s", err, data)
+	}
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(data), `"result":`) || strings.Contains(string(data), `"toolsListChanged":true`) {
+		t.Fatalf("unexpected subscription response: HTTP %d, %s", res.StatusCode, data)
 	}
 }
 
