@@ -238,7 +238,7 @@ func (f documentRoundTripper) RoundTrip(r *http.Request) (*http.Response, error)
 
 func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess(t *testing.T) {
 	for _, objectKey := range []string{"documents/private/a.pdf", "custom/private/a.pdf"} {
-		for _, statuses := range [][2]int{{200, 200}, {403, 200}, {200, 403}} {
+		for _, statuses := range [][2]int{{200, 200}, {403, 200}, {200, 403}, {200, 503}, {200, 0}} {
 			uploadStatus, attachStatus := statuses[0], statuses[1]
 			t.Run(fmt.Sprint(statuses)+"/"+objectKey, func(t *testing.T) {
 				calls := []string{}
@@ -267,6 +267,10 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 							if payload["upload_token"] != "receipt" || payload["url"] != objectKey || payload["title"] != "ticket.pdf" {
 								t.Errorf("bad finalization %v", payload)
 							}
+							if attachStatus == 0 {
+								// The API could save the attachment before the reply is lost.
+								return nil, fmt.Errorf("lost response: %s", privateDetail)
+							}
 							code, body = attachStatus, `{"id":56}`
 							if code != 200 {
 								body = privateDetail
@@ -291,7 +295,9 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 				if uploadStatus == 200 && attachStatus != 200 {
 					assertNoInternalDetails(t, res)
 					var envelope struct {
-						Data struct {
+						Summary string `json:"summary"`
+						Data    struct {
+							Guidance       string              `json:"guidance"`
 							Uploaded       bool                `json:"uploaded"`
 							RetryTool      string              `json:"retry_tool"`
 							RetryArguments documentAttachInput `json:"retry_arguments"`
@@ -301,6 +307,17 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 						t.Fatal(err)
 					}
 					recovery := envelope.Data
+					if envelope.Summary != "File uploaded. Attachment unconfirmed." ||
+						!strings.Contains(recovery.Guidance, "Check the destination") ||
+						!strings.Contains(recovery.Guidance, "retry_arguments.url") ||
+						!strings.Contains(recovery.Guidance, "only if you confirm it is missing") ||
+						!strings.Contains(recovery.Guidance, "Do not upload the bytes again") {
+						t.Error("missing guidance to check before retrying attachment")
+					}
+					structured := structuredMap(t, res)
+					if structured["summary"] != envelope.Summary || structured["data"].(map[string]any)["guidance"] != recovery.Guidance {
+						t.Error("text and structured recovery instructions differ")
+					}
 					if !recovery.Uploaded || recovery.RetryTool != "tripsy_documents_attach" || recovery.RetryArguments.UploadToken != "receipt" || recovery.RetryArguments.URL != objectKey || recovery.RetryArguments.TripID != "12" || recovery.RetryArguments.FileType != "application/pdf" {
 						t.Fatalf("missing recovery details: %+v", recovery)
 					}

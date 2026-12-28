@@ -209,9 +209,18 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	attach := documentAttachInput{attachmentParentInput: in.attachmentParentInput, URL: key, FileType: in.ContentType, UploadToken: receipt, Title: firstNonEmpty(in.Title, in.Filename), Description: in.Description}
 	result, output, err := s.documentAttach(ctx, req, attach)
 	if err != nil {
-		recovery := map[string]any{"error": publicToolError(err).Error(), "uploaded": true, "retry_tool": "tripsy_documents_attach", "retry_arguments": attach, "guidance": "File bytes were uploaded. Retry attachment with these arguments before the receipt expires; do not upload the bytes again."}
+		// A lost response can follow a successful attachment. Replaying the
+		// same receipt can create another document.
+		recovery := map[string]any{
+			"error":           publicToolError(err).Error(),
+			"uploaded":        true,
+			"retry_tool":      "tripsy_documents_attach",
+			"retry_arguments": attach,
+			"guidance": "Check the destination with tripsy_documents_list. Use tripsy_documents_show to compare each candidate's url with retry_arguments.url. " +
+				"Retry the attachment only if you confirm it is missing. Use the same arguments before the receipt expires. Do not upload the bytes again.",
+		}
 		// The SDK only turns typed output into content for successful calls.
-		payload, err := json.Marshal(map[string]any{"summary": "File uploaded but attachment failed", "data": recovery})
+		payload, err := json.Marshal(map[string]any{"summary": "File uploaded. Attachment unconfirmed.", "data": recovery})
 		if err != nil {
 			return nil, nil, err
 		}
