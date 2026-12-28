@@ -101,7 +101,7 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				want := "Token alice,Token alice,Token bob,Token bob,Token alice"
+				want := "Token alice,Token alice,Token bob,Token bob,Token alice,Token alice"
 				if got := strings.Join(authorizations, ","); got != want {
 					t.Fatalf("API authorizations = %q, want %q", got, want)
 				}
@@ -148,6 +148,51 @@ func TestStaticToolSubscriptionCompletes(t *testing.T) {
 	}
 	if res.StatusCode != http.StatusOK || !strings.Contains(string(data), `"result":`) || strings.Contains(string(data), `"toolsListChanged":true`) {
 		t.Fatalf("unexpected subscription response: HTTP %d, %s", res.StatusCode, data)
+	}
+}
+
+func TestMCPRechecksRevokedTokens(t *testing.T) {
+	for _, mode := range []string{"tripsy", "oauth", "hosted-tripsy"} {
+		t.Run(mode, func(t *testing.T) {
+			var status atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Only the expected endpoint recognizes the credential.
+				if (r.URL.Path == "/userinfo") != (mode == "oauth") {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(int(status.Load()))
+				_, _ = io.WriteString(w, `{"id":42,"sub":"user-42"}`)
+			}))
+			defer upstream.Close()
+
+			verify := mcpserver.BearerTokenVerifier(upstream.URL)
+			if mode != "tripsy" {
+				verify = mcpserver.HostedTokenVerifier(upstream.URL, upstream.URL+"/userinfo")
+			}
+			protected := requireMCPBearerToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}), verify, &auth.RequireBearerTokenOptions{})
+			check := func(upstreamStatus, want int) {
+				t.Helper()
+				status.Store(int32(upstreamStatus))
+				req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+				req.Header.Set("Authorization", "Bearer example")
+				rec := httptest.NewRecorder()
+				protected.ServeHTTP(rec, req)
+				if rec.Code != want {
+					t.Errorf("upstream %d: MCP returned %d, want %d", upstreamStatus, rec.Code, want)
+				}
+			}
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusUnauthorized, http.StatusUnauthorized)
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusForbidden, http.StatusUnauthorized)
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusServiceUnavailable, http.StatusInternalServerError)
+			check(http.StatusOK, http.StatusNoContent)
+		})
 	}
 }
 

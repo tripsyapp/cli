@@ -361,10 +361,12 @@ func requireToken(client *api.Client) error {
 	return nil
 }
 
-const tokenVerifierCacheTTL = 5 * time.Minute
+// The MCP SDK requires an expiration even for opaque tokens. This bounds
+// the identity returned for this request only. No identity is cached.
+const maxVerificationLifetime = 5 * time.Minute
 
 func BearerTokenVerifier(baseURL string) auth.TokenVerifier {
-	return cachedVerifier(bearerTokenVerifier(baseURL), tokenVerifierCacheTTL)
+	return shareInFlightVerification(bearerTokenVerifier(baseURL))
 }
 
 func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
@@ -387,7 +389,7 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 			return nil, fmt.Errorf("%w: missing Tripsy identity", auth.ErrInvalidToken)
 		}
 		return &auth.TokenInfo{
-			Expiration: time.Now().Add(tokenVerifierCacheTTL),
+			Expiration: time.Now().Add(maxVerificationLifetime),
 			UserID:     id,
 			Extra: map[string]any{
 				tokenInfoTripsyTokenKey: token,
@@ -418,7 +420,7 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 			return nil, errors.New("invalid OAuth identity response")
 		}
 		fields := resp.Data.(map[string]any)
-		expiration := time.Now().Add(tokenVerifierCacheTTL)
+		expiration := time.Now().Add(maxVerificationLifetime)
 		if _, ok := fields["exp"]; ok {
 			seconds, err := strconv.ParseInt(identityField(fields, "exp"), 10, 64)
 			if err != nil || seconds <= time.Now().Unix() {
@@ -451,7 +453,7 @@ func HostedTokenVerifier(apiBaseURL, userinfoEndpoint string) auth.TokenVerifier
 		}
 		return tripsyVerifier(ctx, token, request)
 	}
-	return cachedVerifier(verifier, tokenVerifierCacheTTL)
+	return shareInFlightVerification(verifier)
 }
 
 func identityField(data any, key string) string {
