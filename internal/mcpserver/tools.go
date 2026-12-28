@@ -214,6 +214,8 @@ func (s *service) status(ctx context.Context, req *mcp.CallToolRequest, in statu
 		data["credentials_path"] = s.store.CredentialsPath()
 	}
 	if strings.TrimSpace(client.Token) != "" {
+		ctx, cancel := readContext(ctx)
+		defer cancel()
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
 			data["api_check"] = "failed"
@@ -456,6 +458,8 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
 	}
+	ctx, cancel := readContext(ctx)
+	defer cancel()
 	currentUserID, err := currentAccountID(ctx, req, client)
 	if err != nil {
 		return nil, nil, err
