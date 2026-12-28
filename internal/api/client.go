@@ -233,6 +233,8 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	return result, nil
 }
 
+var ErrIncompleteList = errors.New("Incomplete list. Retry the request.")
+
 func (c *Client) RequestAllPages(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
 	if !strings.EqualFold(method, http.MethodGet) {
 		return c.Request(ctx, method, path, query, body)
@@ -249,14 +251,16 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 	if !ok {
 		return resp, nil
 	}
-	items, ok := root["results"].([]any)
-	if !ok {
-		return resp, nil
+	next, err := paginationNext(root)
+	if err != nil {
+		return nil, err
 	}
-
-	next := paginationNext(root)
 	if next == "" {
 		return resp, nil
+	}
+	items, ok := root["results"].([]any)
+	if !ok {
+		return nil, ErrIncompleteList
 	}
 
 	visited := map[string]bool{}
@@ -291,14 +295,17 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 		}
 		pageRoot, ok := pageResp.Data.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("paginated response page %s was not a JSON object", next)
+			return nil, ErrIncompleteList
 		}
 		pageItems, ok := pageRoot["results"].([]any)
 		if !ok {
-			return nil, fmt.Errorf("paginated response page %s did not include results", next)
+			return nil, ErrIncompleteList
+		}
+		next, err = paginationNext(pageRoot)
+		if err != nil {
+			return nil, err
 		}
 		items = append(items, pageItems...)
-		next = paginationNext(pageRoot)
 	}
 
 	root["results"] = items
@@ -381,16 +388,18 @@ func (c *Client) uploadDocument(ctx context.Context, uploadURL, bucket string, h
 	return nil
 }
 
-func paginationNext(root map[string]any) string {
-	value, ok := root["next"]
-	if !ok || value == nil {
-		return ""
+// Only an absent, null or empty link ends the list. A malformed link
+// must not turn the pages collected so far into a successful response.
+func paginationNext(root map[string]any) (string, error) {
+	value := root["next"]
+	if value == nil {
+		return "", nil
 	}
 	next, ok := value.(string)
 	if !ok {
-		return ""
+		return "", ErrIncompleteList
 	}
-	return strings.TrimSpace(next)
+	return strings.TrimSpace(next), nil
 }
 
 func (c *Client) httpClient() *http.Client {
