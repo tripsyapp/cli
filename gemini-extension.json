@@ -1,6 +1,6 @@
 {
   "name": "tripsy",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Plan trips and manage itineraries, stays, transport, activities, expenses, and documents in Tripsy.",
   "mcpServers": {
     "tripsy": {
