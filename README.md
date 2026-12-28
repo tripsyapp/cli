@@ -622,6 +622,10 @@ The main API checks trip membership and document visibility. Owners need active 
 
 ### Document management through MCP
 
+To browse files, call `tripsy_documents_list` with `{"trip_id":"42","summary_only":true}`. Each summary includes the document ID, title and file type when available. Links to itinerary items appear as `activity_ids`, `hosting_ids` and `transportation_ids` when present. A list scoped to a child reports only that requested parent. Missing IDs do not establish where a document is attached.
+
+The server still reads every API page. Summary results omit URL fields and nested itinerary data. Titles remain untrusted text. Use `tripsy_documents_show` for metadata or `tripsy_documents_get` for a download link. Omit `summary_only` to keep the full response, which may contain temporary credentials.
+
 - `tripsy_documents_list`: retrieve every page across a trip, or on one exact itinerary parent.
 - `tripsy_documents_show`: retrieve metadata using the same parent fields and `id`.
 - `tripsy_documents_get`: get a temporary private download URL and expiry by document `id`.

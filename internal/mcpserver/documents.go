@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -55,12 +56,90 @@ type documentUploadInput struct {
 	Description   string `json:"description,omitempty" jsonschema:"Optional description."`
 }
 
-func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in attachmentParentInput) (*mcp.CallToolResult, any, error) {
-	path, err := attachmentPath(in, "v2", "documents")
+type documentListInput struct {
+	attachmentParentInput
+	SummaryOnly bool `json:"summary_only,omitempty" jsonschema:"Prefer true to browse document IDs, titles, file types and linked itinerary IDs without URL fields. Use tripsy_documents_show for metadata or tripsy_documents_get for a download URL."`
+}
+
+func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in documentListInput) (*mcp.CallToolResult, any, error) {
+	path, err := attachmentPath(in.attachmentParentInput, "v2", "documents")
 	if err != nil {
 		return nil, nil, err
 	}
-	return toolOutput(s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached documents"))
+	result, err := s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached documents")
+	if err != nil || !in.SummaryOnly {
+		return toolOutput(result, err)
+	}
+	summaries, err := documentSummaries(result["data"], in.attachmentParentInput)
+	if err != nil {
+		return nil, nil, err
+	}
+	result["data"] = summaries
+	result["summary"] = "Document summaries. Use tripsy_documents_show for metadata or tripsy_documents_get for a download URL."
+	return toolOutput(result, nil)
+}
+
+// Project only known scalar fields before the SDK creates text and structured
+// content. Trip lists include private links and entire linked itinerary items.
+func documentSummaries(data any, scope attachmentParentInput) (map[string]any, error) {
+	root, _ := data.(map[string]any)
+	rows, ok := root["results"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected document results")
+	}
+	summaries := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		doc, _ := row.(map[string]any)
+		id := identityField(doc, "id")
+		if !validDocumentSummaryID(id) {
+			return nil, fmt.Errorf("invalid document id")
+		}
+		entry := map[string]any{"id": id}
+		for _, field := range []string{"title", "file_type"} {
+			if text, ok := doc[field].(string); ok {
+				entry[field] = text
+			}
+		}
+		summaries = append(summaries, entry)
+		// A child route is scoped to the requested item and omits relations.
+		if parent := strings.TrimSpace(scope.ParentType); parent != "" && parent != "trip" {
+			parentID := strings.TrimSpace(scope.ParentID)
+			if !validDocumentSummaryID(parentID) {
+				return nil, fmt.Errorf("invalid document parent id")
+			}
+			entry[parent+"_ids"] = []string{parentID}
+			continue
+		}
+		for _, relation := range []struct{ field, key string }{
+			{"activities", "activity_ids"}, {"hostings", "hosting_ids"}, {"transportations", "transportation_ids"},
+		} {
+			if doc[relation.field] == nil {
+				continue
+			}
+			items, ok := doc[relation.field].([]any)
+			if !ok {
+				return nil, fmt.Errorf("invalid linked document items")
+			}
+			ids := make([]string, 0, len(items))
+			for _, item := range items {
+				id := identityField(item, "id")
+				if !validDocumentSummaryID(id) {
+					return nil, fmt.Errorf("invalid linked document id")
+				}
+				ids = append(ids, id)
+			}
+			if len(ids) > 0 {
+				entry[relation.key] = ids
+			}
+		}
+	}
+	return map[string]any{"count": len(summaries), "results": summaries}, nil
+}
+
+// The API routes use positive decimal IDs. Reject arbitrary strings in ID fields.
+func validDocumentSummaryID(id string) bool {
+	n, err := strconv.ParseUint(id, 10, 63)
+	return err == nil && n > 0
 }
 
 func (s *service) documentShow(ctx context.Context, req *mcp.CallToolRequest, in attachmentShowInput) (*mcp.CallToolResult, any, error) {
