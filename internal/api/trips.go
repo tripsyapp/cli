@@ -7,13 +7,16 @@ import (
 	"strings"
 )
 
-func TripIndexQuery() url.Values {
+func TripIndexQuery(includeDates bool) url.Values {
+	if includeDates {
+		return url.Values{"fields": {"id,name,has_dates,starts_at,ends_at,timezone"}}
+	}
 	return url.Values{"fields": {"id,name"}}
 }
 
 // TripIndex rebuilds the list from scalar fields only. A server can ignore
 // the projection or omit it in a pagination link.
-func TripIndex(data any) (map[string]any, error) {
+func TripIndex(data any, includeDates bool) (map[string]any, error) {
 	root, _ := data.(map[string]any)
 	rows, ok := root["results"].([]any)
 	if !ok {
@@ -47,7 +50,27 @@ func TripIndex(data any) (map[string]any, error) {
 		if !validID || (name != nil && !isText) {
 			return nil, fmt.Errorf("invalid trip index entry")
 		}
-		entries = append(entries, map[string]any{"id": trip["id"], "name": name})
+		entry := map[string]any{"id": trip["id"], "name": name}
+		if includeDates {
+			dated, ok := trip["has_dates"].(bool)
+			if _, present := trip["name"]; !present || !ok {
+				return nil, fmt.Errorf("invalid dated trip index entry")
+			}
+			entry["has_dates"] = dated
+			fields := []string{"timezone"}
+			if dated {
+				fields = append(fields, "starts_at", "ends_at")
+			}
+			for _, key := range fields {
+				// A projected text field may be null, but must be present.
+				value, present := trip[key]
+				if _, text := value.(string); !present || (value != nil && !text) {
+					return nil, fmt.Errorf("invalid trip index field")
+				}
+				entry[key] = value
+			}
+		}
+		entries = append(entries, entry)
 	}
 	return map[string]any{"count": len(entries), "results": entries}, nil
 }

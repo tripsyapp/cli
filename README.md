@@ -137,6 +137,7 @@ Common examples:
 ```sh
 tripsy me show
 tripsy trips index
+tripsy trips index --dates
 tripsy trips list
 tripsy trips following
 tripsy trips create --name Italy --starts-at 2026-06-01 --ends-at 2026-06-15 --timezone Europe/Rome --cover-image-url "https://images.unsplash.com/photo-1529260830199-42c24126f198?ixlib=rb-4.1.0"
@@ -153,7 +154,7 @@ tripsy doctor --verbose
 
 When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
-Use `tripsy trips index` to find a trip ID by name across all accessible active trips, including followed trips. It returns only IDs and names. Names can be blank or repeated. Check `tripsy trips show ID` if you need to distinguish matches before editing. For travel status and dates, use `tripsy trips list` or `tripsy trips following`.
+Use `tripsy trips index` to find a trip ID by name across all accessible active trips, including followed trips. By default it returns only IDs and names. Add `--dates` to include `timezone` and `has_dates`. Only dated trips include `starts_at` and `ends_at`. Either date can be null, shown as `?` in the terminal. Names can be blank or repeated. Check `tripsy trips show ID` if you need to distinguish matches before editing. For travel status, use `tripsy trips list` or `tripsy trips following`.
 
 Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings`, `transportations` and `expenses`. Use `tripsy expenses list --trip 42 --details` to see the owner and type of each expense. Explicit field filters still apply. JSON and piped output keep their existing format.
 Run `tripsy trips list --details` or `tripsy trips following --details` to review trip descriptions and other v2 list fields in the terminal. Each command makes one request per page plus one profile lookup. Use `--fields name,description` to limit the display. For v1-only fields such as `collaborators_count`, use `tripsy trips show <id>`. Deleted lists still show only IDs. JSON, quiet and piped output stay unchanged.
@@ -503,7 +504,7 @@ Read-only tools:
 - `tripsy_status`: inspect MCP configuration and authentication state without revealing the token.
 - `tripsy_itinerary_guidance`: return concise itinerary-building guidance for agents.
 - `tripsy_me_show`: return the authenticated Tripsy profile.
-- `tripsy_trips_index` returns IDs and names for all accessible active trips, including followed trips. Use the two lists below for travel status and dates.
+- `tripsy_trips_index` returns IDs and names for all accessible active trips, including followed trips. Set `include_dates: true` to include `timezone`, `has_dates` and, for dated trips only, nullable `starts_at` and `ends_at`. Use the two lists below for travel status.
 - `tripsy_trips_list`: list trips where the authenticated user is travelling.
 - `tripsy_trips_following_list`: list trips the authenticated user follows but is not travelling on.
 - `tripsy_trips_show`: fetch one trip by id.
