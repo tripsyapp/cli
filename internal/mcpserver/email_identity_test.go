@@ -16,6 +16,7 @@ func TestEmailShowVerifiesIdentity(t *testing.T) {
 		{"inbox", "tripsy_inbox_show", map[string]any{}},
 		{"booking", "tripsy_emails_show", map[string]any{"trip_id": "12"}},
 		{"inbox body", "tripsy_inbox_show", map[string]any{"omit_attachment_payloads": true}},
+		{"inbox attachment", "tripsy_inbox_show", map[string]any{"only_attachment_type": "application/pdf"}},
 		{"booking body", "tripsy_emails_show", map[string]any{"trip_id": "12", "omit_attachment_payloads": true}},
 		{"one attachment", "tripsy_emails_show", map[string]any{"trip_id": "12", "attachment_only": map[string]string{"filename": "ticket.pdf", "mail_content_type": "application/pdf"}}},
 	} {
