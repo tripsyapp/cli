@@ -9,6 +9,17 @@ import (
 )
 
 func TestAttachedEmailTools(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	listed, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tripsy_emails_list", "tripsy_emails_show"} {
+		tool := findTool(listed.Tools, name)
+		if tool == nil || !tool.Annotations.ReadOnlyHint {
+			t.Fatalf("missing read tool %s", name)
+		}
+	}
 	for _, parent := range []string{"trip", "activity", "hosting", "transportation"} {
 		t.Run(parent, func(t *testing.T) {
 			base := "/v2/trip/12"
@@ -18,7 +29,7 @@ func TestAttachedEmailTools(t *testing.T) {
 				input["parent_id"] = "34"
 			}
 			calls := 0
-			session, cleanup := connectTestSessionOptions(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if r.Header.Get("Authorization") != "Token test-token" || r.Method != "GET" {
 					t.Errorf("unexpected authentication or method")
@@ -36,18 +47,7 @@ func TestAttachedEmailTools(t *testing.T) {
 					t.Errorf("unexpected path %s", r.URL)
 					http.NotFound(w, r)
 				}
-			}), Options{DisableRawRequest: true})
-			defer cleanup()
-			listed, err := session.ListTools(testContext(t), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"tripsy_emails_list", "tripsy_emails_show"} {
-				tool := findTool(listed.Tools, name)
-				if tool == nil || !tool.Annotations.ReadOnlyHint {
-					t.Fatalf("missing read tool %s", name)
-				}
-			}
+			})
 			res := callTool(t, session, "tripsy_emails_list", input)
 			if res.IsError {
 				t.Fatal(toolText(res))
@@ -133,15 +133,26 @@ func TestBookingEmailSummaryErrors(t *testing.T) {
 			w.Write([]byte(`{"content":"private"}`))
 		case "/v2/trip/2/emails":
 			w.Write([]byte(`{"results":[{"id":{"payload":"private"}}]}`))
+		case "/v2/trip/3/emails":
+			http.Error(w, privateDetail, http.StatusForbidden)
 		default:
-			http.Error(w, "private", http.StatusForbidden)
+			http.Error(w, privateDetail, http.StatusServiceUnavailable)
 		}
 	}))
 	defer cleanup()
-	for _, id := range []string{"1", "2", "3"} {
+	for _, id := range []string{"1", "2"} {
 		res := callTool(t, session, "tripsy_emails_list", map[string]any{"trip_id": id, "summary_only": true})
-		if !res.IsError || strings.Contains(toolText(res), "private") || (id == "3" && !strings.Contains(toolText(res), "403")) {
+		if !res.IsError || toolText(res) != "Tripsy request failed" {
 			t.Errorf("unexpected response %s", toolText(res))
+		}
+	}
+	for _, summary := range []bool{false, true} {
+		for id, status := range map[string]string{"3": "403", "4": "503"} {
+			res := callTool(t, session, "tripsy_emails_list", map[string]any{"trip_id": id, "summary_only": summary})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || toolText(res) != "Tripsy API returned HTTP "+status {
+				t.Errorf("unexpected response %s", toolText(res))
+			}
 		}
 	}
 }

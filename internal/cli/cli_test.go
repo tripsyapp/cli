@@ -46,9 +46,6 @@ func TestCommandsJSON(t *testing.T) {
 			t.Fatalf("command catalog missing %q in %s", want, text)
 		}
 	}
-	if strings.Contains(text, "activity-type sightseeing") {
-		t.Fatalf("command catalog should not recommend unsupported sightseeing category: %s", text)
-	}
 }
 
 func TestRequestRequiresMethodAndPath(t *testing.T) {

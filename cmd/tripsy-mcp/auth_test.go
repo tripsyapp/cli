@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -100,7 +101,7 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				want := "Token alice,Token alice,Token bob,Token bob,Token alice"
+				want := "Token alice,Token alice,Token bob,Token bob,Token alice,Token alice"
 				if got := strings.Join(authorizations, ","); got != want {
 					t.Fatalf("API authorizations = %q, want %q", got, want)
 				}
@@ -150,6 +151,51 @@ func TestStaticToolSubscriptionCompletes(t *testing.T) {
 	}
 }
 
+func TestMCPRechecksRevokedTokens(t *testing.T) {
+	for _, mode := range []string{"tripsy", "oauth", "hosted-tripsy"} {
+		t.Run(mode, func(t *testing.T) {
+			var status atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Only the expected endpoint recognizes the credential.
+				if (r.URL.Path == "/userinfo") != (mode == "oauth") {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(int(status.Load()))
+				_, _ = io.WriteString(w, `{"id":42,"sub":"user-42"}`)
+			}))
+			defer upstream.Close()
+
+			verify := mcpserver.BearerTokenVerifier(upstream.URL)
+			if mode != "tripsy" {
+				verify = mcpserver.HostedTokenVerifier(upstream.URL, upstream.URL+"/userinfo")
+			}
+			protected := requireMCPBearerToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}), verify, &auth.RequireBearerTokenOptions{})
+			check := func(upstreamStatus, want int) {
+				t.Helper()
+				status.Store(int32(upstreamStatus))
+				req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+				req.Header.Set("Authorization", "Bearer example")
+				rec := httptest.NewRecorder()
+				protected.ServeHTTP(rec, req)
+				if rec.Code != want {
+					t.Errorf("upstream %d: MCP returned %d, want %d", upstreamStatus, rec.Code, want)
+				}
+			}
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusUnauthorized, http.StatusUnauthorized)
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusForbidden, http.StatusUnauthorized)
+			check(http.StatusOK, http.StatusNoContent)
+			check(http.StatusServiceUnavailable, http.StatusInternalServerError)
+			check(http.StatusOK, http.StatusNoContent)
+		})
+	}
+}
+
 func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 	var apiCalls atomic.Int32
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -182,7 +228,7 @@ func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 	for _, path := range []string{"/", "/mcp"} {
 		for _, tt := range tests {
 			t.Run(path+"/"+tt.name, func(t *testing.T) {
-				res := sendDiscoveryTestRequest(t, hosted.URL+path, tt.method, tt.body, tt.authorization)
+				res := sendDiscoveryTestRequest(t, testContext(t), hosted.URL+path, tt.method, tt.body, tt.authorization)
 				defer res.Body.Close()
 				wantStatus := tt.status
 				if wantStatus == 0 {
@@ -205,7 +251,7 @@ func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 		t.Fatalf("unauthorized requests made %d API calls", got)
 	}
 	for _, path := range []string{"/", "/mcp"} {
-		res := sendDiscoveryTestRequest(t, hosted.URL+path, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer invalid")
+		res := sendDiscoveryTestRequest(t, testContext(t), hosted.URL+path, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer invalid")
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), testResourceMetadataURL) {
 			t.Fatalf("invalid supplied discovery token: status %d, headers %v", res.StatusCode, res.Header)
@@ -241,11 +287,17 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 	hosted := newDiscoveryTestServer(t, apiServer.URL, true)
 	defer hosted.Close()
 
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":%q}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
-	res := sendDiscoveryTestRequest(t, hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":"%s"}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
+	// Race instrumentation can take longer to process 8 MiB than the short
+	// discovery timeout. Bound this request by the test lifetime instead.
+	res := sendDiscoveryTestRequest(t, t.Context(), hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK || !prepared.Load() {
 		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
+	}
+	reply, err := io.ReadAll(res.Body)
+	if err != nil || !strings.Contains(string(reply), "Tripsy API returned HTTP 422") || strings.Contains(string(reply), "test stops before uploading bytes") {
+		t.Errorf("unexpected upload preparation error response (read error: %v)", err)
 	}
 }
 
@@ -259,12 +311,12 @@ func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httpt
 	return httptest.NewServer(mux)
 }
 
-func sendDiscoveryTestRequest(t *testing.T, endpoint, method, body, authorization string) *http.Response {
+func sendDiscoveryTestRequest(t *testing.T, ctx context.Context, endpoint, method, body, authorization string) *http.Response {
 	t.Helper()
 	if method == "" {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(testContext(t), method, endpoint, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,4 +342,48 @@ func (transport *switchableBearerTransport) RoundTrip(req *http.Request) (*http.
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestMCPAuthenticationErrorDisclosure(t *testing.T) {
+	const private = "private-upstream-detail"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, private, http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+	failure := func(cause error) auth.TokenVerifier {
+		return func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+			return nil, fmt.Errorf("%s: %w", private, cause)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		verify auth.TokenVerifier
+		status int
+		body   string
+	}{
+		{"Tripsy", mcpserver.BearerTokenVerifier(upstream.URL), 500, "token verification failed"},
+		{"OAuth", mcpserver.HostedTokenVerifier(upstream.URL, upstream.URL), 500, "token verification failed"},
+		{"transport", failure(io.ErrUnexpectedEOF), 500, "token verification failed"},
+		{"rejected", failure(auth.ErrInvalidToken), 401, "invalid token"},
+		{"protocol", failure(auth.ErrOAuth), 400, "oauth error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := requireMCPBearerToken(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Fatal("verification failure reached MCP handler")
+			}), tt.verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			req.Header.Set("Authorization", "Bearer example")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != tt.status || strings.TrimSpace(w.Body.String()) != tt.body || strings.Contains(fmt.Sprint(w.Header()), private) {
+				t.Fatalf("unexpected response: %d %v %q", w.Code, w.Header(), w.Body.String())
+			}
+			if tt.status == 401 {
+				challenge := w.Header().Get("WWW-Authenticate")
+				if !strings.Contains(challenge, "invalid_token") || !strings.Contains(challenge, testResourceMetadataURL) {
+					t.Fatalf("missing bearer challenge: %s", challenge)
+				}
+			}
+		})
+	}
 }

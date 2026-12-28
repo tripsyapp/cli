@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,7 +27,7 @@ type collaboratorDeleteInput struct {
 
 func (s *service) collaboratorInvite(ctx context.Context, req *mcp.CallToolRequest, in collaboratorInviteInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" || strings.TrimSpace(in.InvitedUserEmail) == "" {
-		return nil, nil, fmt.Errorf("trip_id and invited_user_email are required")
+		return nil, nil, clientError("trip_id and invited_user_email are required")
 	}
 	payload := map[string]any{"trip_id": strings.TrimSpace(in.TripID), "invited_user_email": strings.TrimSpace(in.InvitedUserEmail)}
 	if in.Permissions != nil {
@@ -39,10 +38,10 @@ func (s *service) collaboratorInvite(ctx context.Context, req *mcp.CallToolReque
 
 func (s *service) collaboratorUpdate(ctx context.Context, req *mcp.CallToolRequest, in collaboratorUpdateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" || strings.TrimSpace(in.UserID) == "" {
-		return nil, nil, fmt.Errorf("trip_id and user_id are required")
+		return nil, nil, clientError("trip_id and user_id are required")
 	}
 	if in.Permissions.Empty() {
-		return nil, nil, fmt.Errorf("permissions must contain at least one field")
+		return nil, nil, clientError("permissions must contain at least one field")
 	}
 	userID := strings.TrimSpace(in.UserID)
 	if userID == "me" {
@@ -61,7 +60,7 @@ func (s *service) collaboratorUpdate(ctx context.Context, req *mcp.CallToolReque
 
 func (s *service) collaboratorDelete(ctx context.Context, req *mcp.CallToolRequest, in collaboratorDeleteInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" || strings.TrimSpace(in.UserID) == "" {
-		return nil, nil, fmt.Errorf("trip_id and user_id are required")
+		return nil, nil, clientError("trip_id and user_id are required")
 	}
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/trip/"+apiPathSegment(in.TripID)+"/collaborator/"+apiPathSegment(in.UserID), nil, nil, "Collaborator removal request processed"))
 }

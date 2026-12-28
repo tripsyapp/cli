@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tripsyapp/cli/v2/internal/api"
 	"github.com/tripsyapp/cli/v2/internal/config"
 )
 
 func TestDocumentReadAndMutationRouting(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
 	for _, parent := range []string{"trip", "activity", "hosting", "transportation"} {
 		t.Run(parent, func(t *testing.T) {
 			parentFields := map[string]any{"trip_id": "12", "parent_type": parent}
@@ -25,7 +25,7 @@ func TestDocumentReadAndMutationRouting(t *testing.T) {
 				suffix = "/" + parent + "/34"
 			}
 			calls := 0
-			session, cleanup := connectTestSessionOptions(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				w.Header().Set("Content-Type", "application/json")
 				if r.Header.Get("Authorization") != "Token test-token" {
@@ -63,8 +63,7 @@ func TestDocumentReadAndMutationRouting(t *testing.T) {
 				} else {
 					t.Errorf("unexpected method %s", r.Method)
 				}
-			}), Options{DisableRawRequest: true})
-			defer cleanup()
+			})
 			list := callTool(t, session, "tripsy_documents_list", parentFields)
 			if list.IsError {
 				t.Fatal(toolText(list))
@@ -151,6 +150,7 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 	}))
 	defer cleanup()
 	parent := map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "filename": "ticket.pdf", "content_type": "application/pdf"}
+	// JSON Schema accepts integral decimals and exponents. Decoding into int64 rejected both.
 	for _, length := range []json.Number{"1024", "1024.0", "1.024e3"} {
 		parent["content_length"] = length
 		res := callTool(t, session, "tripsy_documents_upload_prepare", parent)
@@ -189,10 +189,25 @@ func TestDocumentInvalidUploadsNeverReachAPI(t *testing.T) {
 			t.Fatal("invalid attachment accepted")
 		}
 	}
-	for _, content := range []string{"invalid base64", "", strings.Repeat("A", 12*1024*1024)} {
+	for _, content := range []string{"invalid base64", ""} {
 		if res := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "1", "filename": "a.pdf", "content_type": "application/pdf", "content_base64": content}); !res.IsError {
 			t.Fatal("invalid inline upload accepted")
 		}
+	}
+	// Check the encoded-length guard without serializing 12 MiB through JSON-RPC.
+	in := documentUploadInput{
+		attachmentParentInput: attachmentParentInput{TripID: "1"},
+		Filename:              "a.pdf",
+		ContentType:           "application/pdf",
+		ContentBase64:         strings.Repeat("A", 12<<20),
+	}
+	svc := service{client: api.NewClient("https://api.test", "test-token")}
+	svc.client.HTTPClient = &http.Client{Transport: documentRoundTripper(func(*http.Request) (*http.Response, error) {
+		t.Fatal("oversized upload reached the API")
+		return nil, nil
+	})}
+	if _, _, err := svc.documentUpload(t.Context(), nil, in); err == nil || !strings.Contains(err.Error(), "upload_prepare") {
+		t.Fatalf("expected oversized upload guidance, got %v", err)
 	}
 	if calls != 0 {
 		t.Fatal("invalid input reached API")
@@ -239,6 +254,9 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 								t.Errorf("bad finalization %v", payload)
 							}
 							code, body = attachStatus, `{"id":56}`
+							if code != 200 {
+								body = privateDetail
+							}
 						} else {
 							t.Errorf("unexpected API path %s", r.URL)
 						}
@@ -247,23 +265,17 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 					return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 				})}
 				server := NewWithClientOptions(apiClient, config.NewStore(t.TempDir()), Options{DisableRawRequest: true})
-				serverTransport, clientTransport := mcp.NewInMemoryTransports()
-				ss, err := server.Connect(testContext(t), serverTransport, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer ss.Close()
-				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil)
-				session, err := client.Connect(testContext(t), clientTransport, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer session.Close()
+				session, cleanup := connectInMemory(t, server)
+				defer cleanup()
 				res := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "12", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
 				if res.IsError != (uploadStatus != 200 || attachStatus != 200) {
 					t.Fatal(toolText(res))
 				}
+				if uploadStatus != 200 && toolText(res) != "Document upload failed. The document was not attached." {
+					t.Fatalf("unexpected upload error: %s", toolText(res))
+				}
 				if uploadStatus == 200 && attachStatus != 200 {
+					assertNoInternalDetails(t, res)
 					var envelope struct {
 						Data struct {
 							Uploaded       bool                `json:"uploaded"`

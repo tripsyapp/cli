@@ -26,10 +26,10 @@ jobs:
           # Keep race-instrumented objects separate from ordinary builds and installs.
           cache-dependency-path: |
             go.sum
-            .github/workflows/ci.yml
+            go.mod
 
       - name: Test
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
 
   quality:
     name: Lint, vet and build

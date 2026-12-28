@@ -20,7 +20,7 @@ type attachmentShowInput struct {
 func attachmentPath(in attachmentParentInput, version, resource string) (string, error) {
 	tripID := strings.TrimSpace(in.TripID)
 	if tripID == "" {
-		return "", fmt.Errorf("trip_id is required")
+		return "", errTripIDRequired
 	}
 	parentType := strings.TrimSpace(in.ParentType)
 	if parentType == "" {
@@ -31,15 +31,15 @@ func attachmentPath(in attachmentParentInput, version, resource string) (string,
 	switch parentType {
 	case "trip":
 		if parentID != "" {
-			return "", fmt.Errorf("omit parent_id for a trip parent")
+			return "", clientError("omit parent_id for a trip parent")
 		}
 	case "activity", "hosting", "transportation":
 		if parentID == "" {
-			return "", fmt.Errorf("parent_id is required for %s", parentType)
+			return "", clientError(fmt.Sprintf("parent_id is required for %s", parentType))
 		}
 		path += "/" + parentType + "/" + apiPathSegment(parentID)
 	default:
-		return "", fmt.Errorf("parent_type must be trip, activity, hosting, or transportation")
+		return "", clientError("parent_type must be trip, activity, hosting, or transportation")
 	}
 	return path + "/" + resource, nil
 }
@@ -52,13 +52,13 @@ func addMoveTargets(payload map[string]any, targets map[string]*string) error {
 		}
 		id := strings.TrimSpace(*value)
 		if id == "" {
-			return fmt.Errorf("%s must not be empty", field)
+			return clientError(fmt.Sprintf("%s must not be empty", field))
 		}
 		count++
 		payload[field] = id
 	}
 	if count > 1 {
-		return fmt.Errorf("supply only one move target: trip_id, activity_id, hosting_id, or transportation_id")
+		return clientError("supply only one move target: trip_id, activity_id, hosting_id, or transportation_id")
 	}
 	return nil
 }

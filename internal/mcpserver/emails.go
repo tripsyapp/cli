@@ -2,12 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tripsyapp/cli/v2/internal/api"
 )
 
 type emailListInput struct {
@@ -21,15 +19,8 @@ func (s *service) emailsList(ctx context.Context, req *mcp.CallToolRequest, in e
 		return nil, nil, err
 	}
 	result, err := s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached booking emails")
-	if !in.SummaryOnly {
+	if err != nil || !in.SummaryOnly {
 		return toolOutput(result, err)
-	}
-	if err != nil {
-		// The default API error includes a snippet of the upstream body.
-		if apiErr, ok := errors.AsType[*api.Error](err); ok {
-			return nil, nil, &api.Error{StatusCode: apiErr.StatusCode}
-		}
-		return nil, nil, err
 	}
 	summaries, err := emailSummaries(result["data"])
 	if err != nil {
@@ -94,7 +85,7 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in at
 		return nil, nil, err
 	}
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", path+"/"+apiPathSegment(in.ID), nil, nil, "Attached booking email"))
 }

@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,14 +26,14 @@ func (s *service) inboxList(ctx context.Context, req *mcp.CallToolRequest, _ emp
 
 func (s *service) inboxShow(ctx context.Context, req *mcp.CallToolRequest, in inboxIDInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", "/v1/automation/emails/"+apiPathSegment(in.ID), nil, nil, "Inbox email "+in.ID))
 }
 
 func (s *service) inboxUpdate(ctx context.Context, req *mcp.CallToolRequest, in inboxUpdateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	payload := map[string]any{}
 	if in.Subject != nil {
@@ -46,14 +45,14 @@ func (s *service) inboxUpdate(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, nil, err
 	}
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("subject or one move target is required")
+		return nil, nil, clientError("subject or one move target is required")
 	}
 	return toolOutput(s.do(ctx, req, "PATCH", "/v1/automation/emails/"+apiPathSegment(in.ID), nil, payload, "Inbox email updated"))
 }
 
 func (s *service) inboxDelete(ctx context.Context, req *mcp.CallToolRequest, in inboxIDInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/automation/emails/"+apiPathSegment(in.ID), nil, nil, "Inbox email deletion request processed"))
 }

@@ -101,6 +101,7 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 			Tools: &mcp.ToolCapabilities{ListChanged: false},
 		},
 	})
+	server.AddReceivingMiddleware(sanitizeInternalErrors)
 	s.register(server)
 	return server
 }
@@ -211,6 +212,8 @@ func toolName(parts ...string) string {
 	return strings.Join(parts, "_")
 }
 
+// addTool sanitizes returned errors. Handlers building their own IsError
+// results must sanitize both text and structured content before returning.
 func addTool[In, Out any](server *mcp.Server, name, title, description string, annotations *mcp.ToolAnnotations, handler mcp.ToolHandlerFor[In, Out]) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         name,
@@ -219,7 +222,14 @@ func addTool[In, Out any](server *mcp.Server, name, title, description string, a
 		Annotations:  annotations,
 		InputSchema:  transportationToolInputSchema[In](name),
 		OutputSchema: tripsyToolOutputSchema(),
-	}, handler)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		result, out, err := handler(ctx, req, in)
+		if err != nil {
+			var zero Out
+			return nil, zero, publicToolError(err)
+		}
+		return result, out, nil
+	})
 }
 
 func tripsyToolOutputSchema() map[string]any {
@@ -346,15 +356,17 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 
 func requireToken(client *api.Client) error {
 	if client == nil || strings.TrimSpace(client.Token) == "" {
-		return errors.New("not authenticated; run `tripsy auth login`, `tripsy auth token set TOKEN`, or start the MCP server with TRIPSY_TOKEN")
+		return clientError("not authenticated; run `tripsy auth login`, `tripsy auth token set TOKEN`, or start the MCP server with TRIPSY_TOKEN")
 	}
 	return nil
 }
 
-const tokenVerifierCacheTTL = 5 * time.Minute
+// The MCP SDK requires an expiration even for opaque tokens. This bounds
+// the identity returned for this request only. No identity is cached.
+const maxVerificationLifetime = 5 * time.Minute
 
 func BearerTokenVerifier(baseURL string) auth.TokenVerifier {
-	return cachedVerifier(bearerTokenVerifier(baseURL), tokenVerifierCacheTTL)
+	return shareInFlightVerification(bearerTokenVerifier(baseURL))
 }
 
 func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
@@ -377,7 +389,7 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 			return nil, fmt.Errorf("%w: missing Tripsy identity", auth.ErrInvalidToken)
 		}
 		return &auth.TokenInfo{
-			Expiration: time.Now().Add(tokenVerifierCacheTTL),
+			Expiration: time.Now().Add(maxVerificationLifetime),
 			UserID:     id,
 			Extra: map[string]any{
 				tokenInfoTripsyTokenKey: token,
@@ -408,7 +420,7 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 			return nil, errors.New("invalid OAuth identity response")
 		}
 		fields := resp.Data.(map[string]any)
-		expiration := time.Now().Add(tokenVerifierCacheTTL)
+		expiration := time.Now().Add(maxVerificationLifetime)
 		if _, ok := fields["exp"]; ok {
 			seconds, err := strconv.ParseInt(identityField(fields, "exp"), 10, 64)
 			if err != nil || seconds <= time.Now().Unix() {
@@ -441,7 +453,7 @@ func HostedTokenVerifier(apiBaseURL, userinfoEndpoint string) auth.TokenVerifier
 		}
 		return tripsyVerifier(ctx, token, request)
 	}
-	return cachedVerifier(verifier, tokenVerifierCacheTTL)
+	return shareInFlightVerification(verifier)
 }
 
 func identityField(data any, key string) string {
