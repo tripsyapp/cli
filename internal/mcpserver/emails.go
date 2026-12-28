@@ -9,16 +9,12 @@ import (
 )
 
 type emailListInput struct {
-	attachmentParentInput
+	attachmentListInput
 	SummaryOnly bool `json:"summary_only,omitempty" jsonschema:"Prefer true when browsing. Return email IDs, dates, subjects, previews, attachment metadata and linked itinerary IDs. Use tripsy_emails_show for original content and attachment bytes."`
 }
 
 func (s *service) emailsList(ctx context.Context, req *mcp.CallToolRequest, in emailListInput) (*mcp.CallToolResult, any, error) {
-	path, err := attachmentPath(in.attachmentParentInput, "v2", "emails")
-	if err != nil {
-		return nil, nil, err
-	}
-	result, err := s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached booking emails")
+	result, err := s.listAttachments(ctx, req, in.attachmentListInput, "emails", "Attached booking emails")
 	if err != nil || !in.SummaryOnly {
 		return toolOutput(result, err)
 	}
