@@ -189,6 +189,15 @@ The CLI and MCP reject unknown, empty, null, or non-string values before sending
 
 ## Trip guests
 
+To review guests across trips you’re travelling on, read the `guests` array already in each trip. This Bash pipeline prints one record per returned trip. Keep the output private as it can include email addresses. The `pipefail` option preserves a failed CLI exit status even if `jq` succeeds.
+
+```bash
+set -o pipefail
+tripsy trips list --quiet | jq -c '.results[] | {trip_id: .id, guests}'
+```
+
+For trips you follow without travelling, substitute `tripsy trips following --quiet`. Keep each guest’s `joined` and `permissions` with the trip. Only guest managers see pending invitees (`joined: false`). Avoid inferring membership or access from an absent guest. For one trip, a missing roster or a fresh check after a change, use `tripsy collaborators list`.
+
 ```sh
 tripsy collaborators list --trip 42
 tripsy collaborators invite --trip 42 --email guest@example.com --read-only true
@@ -490,6 +499,8 @@ With those values, unauthenticated tool calls to `/` and `/mcp` receive HTTP `40
 The MCP server exposes the tools below. Most tools operate within the authenticated Tripsy account and accessible trips. Invitations, external document links and metadata URLs, and document byte uploads advertise `openWorldHint: true` because they can reach external recipients, websites, or S3 storage. Inbox updates also conservatively advertise this hint for moves that make imported email content and attachments available to destination-trip collaborators.
 
 ### MCP Tool Conventions
+
+To review all activities on a trip, call `tripsy_activities_list` once with `{"trip_id":"42"}`. The tool combines pages in `structuredContent.data.results`. Use the dates, timezones, addresses and other visible fields there. Reserve `tripsy_activities_show` for a single activity or a fresh read after an edit.
 
 - Timed fields are always UTC ISO-8601 timestamps, for example `2026-06-03T09:00:00Z`. Pair them with the relevant local IANA timezone field (`timezone`, `departure_timezone`, or `arrival_timezone`).
 - When displaying activity or lodging dates/times, MCP clients must convert UTC `starts_at` and `ends_at` values into that item's `timezone` before formatting local date/time.
