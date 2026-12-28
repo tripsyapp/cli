@@ -52,7 +52,7 @@ func TestBookingEmailFullOutput(t *testing.T) {
 		{"json", "booking-emails list", output.Options{IsTerminal: true, JSON: true}},
 		{"quiet", "booking-emails list", output.Options{IsTerminal: true, Quiet: true}},
 		{"show", "booking-emails show 1", terminal},
-		{"documents", "documents list", terminal},
+		{"documents", "documents list", output.Options{IsTerminal: true, JSON: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const page = `{"results":[{"id":9007199254740993,"content":"private","attachments":[{"payload":"full payload"}]}]}`

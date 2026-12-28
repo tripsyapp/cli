@@ -175,10 +175,6 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	defer resp.Body.Close()
 
-	if c.emailMetadataOnly && resp.StatusCode < 400 {
-		return readBookingEmailPage(resp, remaining)
-	}
-
 	limit := *remaining
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
@@ -202,6 +198,9 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		resp.StatusCode == http.StatusOK && !resp.Uncompressed && resp.Header.Get("Content-Encoding") == ""
 	var raw []byte
 	if !oversized {
+		if c.emailMetadataOnly && resp.StatusCode < 400 {
+			return readBookingEmailPage(resp, remaining)
+		}
 		raw, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		if err != nil {
 			return nil, err
