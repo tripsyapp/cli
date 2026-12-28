@@ -6,14 +6,17 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
-  release:
-    name: Release
+  build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [darwin, linux, freebsd, openbsd, windows]
+        arch: [amd64, arm64]
 
     steps:
       - name: Check out
@@ -23,9 +26,14 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # A tag-scoped cache cannot be reused by the next release.
+          cache: false
 
-      - name: Build archives
+      - name: Build archive
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
 
@@ -33,49 +41,57 @@ jobs:
           date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           module="github.com/tripsyapp/cli/v2/internal/cli"
           ldflags="-s -w -X ${module}.Version=${version} -X ${module}.Commit=${GITHUB_SHA} -X ${module}.Date=${date}"
-          platforms=(
-            darwin/amd64
-            darwin/arm64
-            linux/amd64
-            linux/arm64
-            freebsd/amd64
-            freebsd/arm64
-            openbsd/amd64
-            openbsd/arm64
-            windows/amd64
-            windows/arm64
+
+          name="tripsy_${version}_${GOOS}_${GOARCH}"
+          mkdir -p "dist/$name"
+          go build -ldflags "$ldflags" -o "dist/$name/" ./cmd/tripsy ./cmd/tripsy-mcp
+          cp README.md LICENSE "dist/$name/"
+
+          cd "dist/$name"
+          if [[ "$GOOS" == "windows" ]]; then
+            zip -q "../$name.zip" ./*
+          else
+            tar -czf "../$name.tar.gz" .
+          fi
+
+      - name: Upload archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check archive set and generate checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          archives=(
+            "tripsy_${version}_"{darwin,freebsd,linux,openbsd}_{amd64,arm64}.tar.gz
+            "tripsy_${version}_windows_"{amd64,arm64}.zip
           )
-
-          mkdir -p dist
-
-          for platform in "${platforms[@]}"; do
-            os="${platform%/*}"
-            arch="${platform#*/}"
-            name="tripsy_${version}_${os}_${arch}"
-            outdir="dist/${name}"
-            cli_binary="tripsy"
-            mcp_binary="tripsy-mcp"
-            archive="${name}.tar.gz"
-
-            if [[ "$os" == "windows" ]]; then
-              cli_binary="tripsy.exe"
-              mcp_binary="tripsy-mcp.exe"
-              archive="${name}.zip"
-            fi
-
-            mkdir -p "$outdir"
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -ldflags "$ldflags" -o "${outdir}/${cli_binary}" ./cmd/tripsy
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -ldflags "$ldflags" -o "${outdir}/${mcp_binary}" ./cmd/tripsy-mcp
-            cp README.md LICENSE "$outdir/"
-
-            if [[ "$os" == "windows" ]]; then
-              (cd "$outdir" && zip -q "../${archive}" ./*)
-            else
-              tar -C "$outdir" -czf "dist/${archive}" .
-            fi
-          done
-
-          (cd dist && shasum -a 256 -- *.tar.gz *.zip > checksums.txt)
+          shasum -a 256 -- "${archives[@]}" > checksums.txt
 
       - name: Attest release archives
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -88,4 +104,5 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/checksums.txt --generate-notes --verify-tag
