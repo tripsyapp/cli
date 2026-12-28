@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,5 +36,29 @@ func BenchmarkHostedIdentityResponses(b *testing.B) {
 			b.ReportMetric(float64(hits.Load())/float64(b.N), "calls/op")
 			b.ReportMetric(float64(accepted.Load())/float64(b.N), "accepted/op")
 		})
+	}
+}
+
+// A 206 response cannot establish identity, even with a complete JSON object.
+func BenchmarkHostedPartialIdentity(b *testing.B) {
+	var payload bytes.Buffer
+	writer, _ := gzip.NewWriterLevel(&payload, gzip.BestSpeed)
+	io.WriteString(writer, `{"sub":"42","unused":"`)
+	io.WriteString(writer, strings.Repeat("x", 32<<20))
+	io.WriteString(writer, `"}`)
+	if err := writer.Close(); err != nil {
+		b.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(payload.Bytes())
+	}))
+	defer srv.Close()
+	verify := HostedTokenVerifier(srv.URL, srv.URL+"/userinfo")
+	for b.Loop() {
+		if info, err := verify(b.Context(), "example", nil); info != nil || err == nil {
+			b.Fatal("accepted partial response")
+		}
 	}
 }

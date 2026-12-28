@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -176,5 +177,25 @@ func TestVerifierRequiresOneCompleteIdentity(t *testing.T) {
 				t.Errorf("got %d upstream calls, want 2 without fallback", got)
 			}
 		})
+	}
+}
+
+func TestVerifierInterruptedPartialContent(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusPartialContent)
+		io.WriteString(w, `{"sub":"private","id":"private"}`)
+	}))
+	defer upstream.Close()
+	for _, verify := range []auth.TokenVerifier{HostedTokenVerifier(upstream.URL, upstream.URL+"/userinfo"), BearerTokenVerifier(upstream.URL)} {
+		info, err := verify(t.Context(), "example", nil)
+		if info != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("expected a read failure, got %v", err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatal("unexpected fallback on interrupted verification")
 	}
 }

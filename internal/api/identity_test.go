@@ -1,8 +1,12 @@
 package api
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -47,4 +51,42 @@ func FuzzIdentityMatchesProfile(f *testing.F) {
 			t.Fatalf("identity fields = %#v, want %#v", got, want)
 		}
 	})
+}
+
+// Use a small budget to exercise the same decoded limit as RequestIdentity.
+func TestIdentityGzipBudget(t *testing.T) {
+	const body = `{"id":"42"}`
+	for _, status := range []int{http.StatusOK, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(status)
+				g := gzip.NewWriter(w)
+				io.WriteString(g, body)
+				g.Close()
+			}))
+			defer srv.Close()
+			c := NewClient(srv.URL, "")
+			full, err := c.Request(t.Context(), http.MethodGet, "/v1/me", nil, nil)
+			if err != nil || full == nil || full.StatusCode != status || full.Data == nil {
+				t.Fatalf("general request lost response: %#v, %v", full, err)
+			}
+			for _, budget := range []int64{int64(len(body)), int64(len(body) - 1)} {
+				remaining := budget
+				resp, err := c.requestWithMode(t.Context(), http.MethodGet, "/v1/me", nil, nil, &remaining, identityResponse)
+				if budget < int64(len(body)) {
+					if err == nil || resp != nil {
+						t.Fatal("accepted oversized decoded response")
+					}
+					continue
+				}
+				if err != nil || resp == nil || resp.StatusCode != status || remaining != 0 {
+					t.Fatalf("response=%#v err=%v remaining=%d", resp, err, remaining)
+				}
+				if (resp.Data != nil) != (status == http.StatusOK) {
+					t.Fatal("expected identity only on a complete HTTP 200 response")
+				}
+			}
+		})
+	}
 }
