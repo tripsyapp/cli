@@ -28,7 +28,11 @@ type Response struct {
 	Data       any
 }
 
-var ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+var (
+	ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+	ErrResponseSizeLimit  = errors.New("response size limit exceeded, request fewer fields or a shorter range")
+	ErrPageLimit          = errors.New("page limit exceeded, narrow the requested range")
+)
 
 type Error struct {
 	StatusCode int
@@ -153,7 +157,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if resp.StatusCode >= 400 {
 			return nil, &Error{StatusCode: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
+		return nil, ErrResponseSizeLimit
 	}
 	*remaining -= int64(len(raw))
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
@@ -196,7 +200,7 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 	visited := map[string]bool{}
 	for next != "" {
 		if len(visited) >= maxListPages-1 {
-			return nil, fmt.Errorf("page limit exceeded, narrow the requested range")
+			return nil, ErrPageLimit
 		}
 		if visited[next] {
 			return nil, fmt.Errorf("pagination loop detected at %s", next)

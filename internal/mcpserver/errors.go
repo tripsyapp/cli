@@ -32,8 +32,11 @@ func publicToolError(err error) error {
 	case api.TransportationTypeError:
 		return errors.New(api.TransportationTypeGuidance)
 	}
-	if errors.Is(err, api.ErrSubscriptionUpdate) {
-		return api.ErrSubscriptionUpdate
+	// Return only the fixed guidance, never a wrapper or its context.
+	for _, safe := range []error{api.ErrSubscriptionUpdate, api.ErrResponseSizeLimit, api.ErrPageLimit} {
+		if errors.Is(err, safe) {
+			return safe
+		}
 	}
 	return errors.New("Tripsy request failed")
 }

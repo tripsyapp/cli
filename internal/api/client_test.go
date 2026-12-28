@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -107,6 +108,23 @@ func TestRequestAllPagesFollowsPaginationAndCombinesResults(t *testing.T) {
 	}
 	if got, want := strings.Join(paths, ","), "/v2/trips/?updatedSince=2026-05-01T00%3A00%3A00Z,/v2/trips/?page=2"; got != want {
 		t.Fatalf("paths = %s, want %s", got, want)
+	}
+}
+
+func TestListLimits(t *testing.T) {
+	client := NewClient("https://api.test", "test-token")
+	calls := 0
+	client.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return jsonResponse(http.StatusOK, map[string]any{"results": []any{}, "next": "/more?page=" + strconv.Itoa(calls+1)}), nil
+	})}
+	remaining := int64(1)
+	if resp, err := client.request(t.Context(), http.MethodGet, "/trips", nil, nil, &remaining); err != ErrResponseSizeLimit || resp != nil {
+		t.Fatalf("response size limit: response %v, error %v", resp, err)
+	}
+	calls = 0
+	if resp, err := client.RequestAllPages(t.Context(), http.MethodGet, "/trips", nil, nil); err != ErrPageLimit || resp != nil || calls != maxListPages {
+		t.Fatalf("page limit: response %v, error %v after %d calls", resp, err, calls)
 	}
 }
 
