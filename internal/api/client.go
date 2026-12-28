@@ -17,10 +17,11 @@ import (
 const DefaultBaseURL = "https://api.tripsy.app"
 
 type Client struct {
-	BaseURL    string
-	Token      string
-	AuthScheme string
-	HTTPClient *http.Client
+	BaseURL          string
+	Token            string
+	AuthScheme       string
+	HTTPClient       *http.Client
+	discardErrorBody bool
 }
 
 type Response struct {
@@ -59,6 +60,17 @@ func NewClient(baseURL, token string) *Client {
 			Timeout: 60 * time.Second, CheckRedirect: checkRedirect,
 		},
 	}
+}
+
+// WithoutErrorBody shares the HTTP transport but discards error details on
+// requests from the returned client, leaving the original client unchanged.
+func (c *Client) WithoutErrorBody() *Client {
+	if c == nil {
+		return nil
+	}
+	client := *c
+	client.discardErrorBody = true
+	return &client
 }
 
 func (c *Client) Request(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
@@ -147,6 +159,19 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	limit := *remaining
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
+		if c.discardErrorBody {
+			// Read to the same limit so truncated responses still fail and
+			// complete responses leave the connection available for reuse.
+			n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit+1))
+			if err != nil {
+				return nil, err
+			}
+			if n > limit {
+				return nil, &Error{StatusCode: resp.StatusCode}
+			}
+			*remaining -= n
+			return &Response{StatusCode: resp.StatusCode}, &Error{StatusCode: resp.StatusCode}
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

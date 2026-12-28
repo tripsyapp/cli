@@ -347,11 +347,11 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 		return nil
 	}
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil || req.Extra.TokenInfo.Extra == nil {
-		return s.client
+		return s.client.WithoutErrorBody()
 	}
 	token, _ := req.Extra.TokenInfo.Extra[tokenInfoTripsyTokenKey].(string)
 	if strings.TrimSpace(token) == "" {
-		return s.client
+		return s.client.WithoutErrorBody()
 	}
 	authScheme, _ := req.Extra.TokenInfo.Extra[tokenInfoAuthSchemeKey].(string)
 	baseURL := ""
@@ -363,7 +363,7 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 	client := api.NewClient(baseURL, token)
 	client.AuthScheme = firstNonEmpty(authScheme, "Token")
 	client.HTTPClient = httpClient
-	return client
+	return client.WithoutErrorBody()
 }
 
 func requireToken(client *api.Client) error {
@@ -387,7 +387,7 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 		if token == "" {
 			return nil, fmt.Errorf("%w: empty Tripsy token", auth.ErrInvalidToken)
 		}
-		client := api.NewClient(baseURL, token)
+		client := api.NewClient(baseURL, token).WithoutErrorBody()
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
 			var apiErr *api.Error
@@ -417,7 +417,7 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 		if token == "" {
 			return nil, fmt.Errorf("%w: empty OAuth access token", auth.ErrInvalidToken)
 		}
-		client := api.NewClient("", token)
+		client := api.NewClient("", token).WithoutErrorBody()
 		client.AuthScheme = "Bearer"
 		resp, err := client.Request(ctx, "GET", userinfoEndpoint, nil, nil)
 		if err != nil {
