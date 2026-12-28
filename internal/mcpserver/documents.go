@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,7 +107,9 @@ func (s *service) documentAttach(ctx context.Context, req *mcp.CallToolRequest, 
 	// Every attachment route returns the created document. A 2xx response
 	// without confirmation may still have saved it, so do not retry here.
 	document, _ := response.Data.(map[string]any)
-	if identityField(document, "id") == "" || document["detail"] != nil {
+	id, parseErr := strconv.ParseUint(identityField(document, "id"), 10, 63)
+	failed := document["detail"] != nil || document["error"] != nil || document["errors"] != nil || document["success"] == false
+	if parseErr != nil || id == 0 || failed {
 		return nil, nil, clientError("Attachment unconfirmed. Check the destination with tripsy_documents_list before retrying.")
 	}
 	return nil, envelope(response, "Document attached"), nil
