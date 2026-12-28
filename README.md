@@ -138,6 +138,8 @@ tripsy doctor --verbose
 
 When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
+Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings` and `transportations`. Explicit field filters still apply. JSON and piped output keep their existing format.
+
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 
 For optional document recovery, add `--receipt-file PATH` to `documents upload`. If attachment fails after upload, the CLI writes a temporary private receipt to a new file. Keep the file private. Check the destination before retrying `documents attach` with the same trip, parent and receipt file. Remove it after success or expiry.
