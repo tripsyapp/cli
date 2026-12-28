@@ -153,6 +153,11 @@ type listInput struct {
 	Deleted       bool     `json:"deleted,omitempty" jsonschema:"When true, list deleted records where the endpoint supports it; useful when a recoverable delete needs to be inspected or undone."`
 }
 
+type tripListInput struct {
+	listInput
+	SummaryOnly bool `json:"summary_only,omitempty" jsonschema:"Use true to browse trip IDs, names, timezones, has_dates and dates without owner or guest details. Omits dates when has_dates is false. Incompatible with fields, fields_exclude and deleted=true."`
+}
+
 type tripUpdateInput struct {
 	ID   string         `json:"id" jsonschema:"Tripsy trip id."`
 	Data map[string]any `json:"data" jsonschema:"Object of trip fields to update."`
@@ -466,17 +471,24 @@ func (s *service) tripsIndex(ctx context.Context, req *mcp.CallToolRequest, _ em
 	return toolOutput(result, nil)
 }
 
-func (s *service) tripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
+func (s *service) tripsList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput) (*mcp.CallToolResult, any, error) {
 	return s.filteredTripsList(ctx, req, in, true, "Trips. "+tripTravellingAndDateHint)
 }
 
-func (s *service) tripsFollowingList(ctx context.Context, req *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
+func (s *service) tripsFollowingList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput) (*mcp.CallToolResult, any, error) {
 	return s.filteredTripsList(ctx, req, in, false, "Following trips. "+tripFollowingAndDateHint)
 }
 
-func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput, travelling bool, summary string) (*mcp.CallToolResult, any, error) {
+func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput, travelling bool, summary string) (*mcp.CallToolResult, any, error) {
+	if in.SummaryOnly {
+		if in.Deleted || len(in.Fields) > 0 || len(in.FieldsExclude) > 0 {
+			return nil, nil, clientError("summary_only cannot be combined with deleted=true, fields or fields_exclude")
+		}
+		// TripListQuery adds the owner, guests and authoritative date fields.
+		in.Fields = []string{"id", "name", "timezone"}
+	}
 	if in.Deleted {
-		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in), nil, "All deleted trip IDs, regardless of travel status"))
+		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in.listInput), nil, "All deleted trip IDs, regardless of travel status"))
 	}
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
@@ -488,11 +500,26 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := client.RequestAllPages(ctx, "GET", "/v2/trips/", tripListQuery(in), nil)
+	resp, err := client.RequestAllPages(ctx, "GET", "/v2/trips/", tripListQuery(in.listInput), nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	if in.SummaryOnly {
+		if err := validateTripMemberships(resp.Data, currentUserID); err != nil {
+			return nil, nil, err
+		}
+	}
 	api.FilterTripList(resp.Data, currentUserID, travelling)
+	if in.SummaryOnly {
+		resp.Data, err = tripSummaries(resp.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		summary = "Travelling trip summaries"
+		if !travelling {
+			summary = "Following trip summaries"
+		}
+	}
 	return toolOutput(envelope(resp, summary), nil)
 }
 

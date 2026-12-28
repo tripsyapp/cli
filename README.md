@@ -575,6 +575,8 @@ The server reads every page with just the schedule fields, then matches local da
 
 Trip list results are split by current-user travelling status: `tripsy_trips_list` returns trips where the authenticated user is travelling, and `tripsy_trips_following_list` returns trips the user follows but is not travelling on. For date handling, `has_dates` is authoritative: when `has_dates` is `false`, ignore `starts_at` and `ends_at` even if those fields are present.
 
+To browse either list by name and date, pass `{"summary_only":true}`. Each result includes only `id`, `name`, `timezone`, `has_dates` and, for dated trips, `starts_at` and `ends_at`. The MCP server still fetches owner and guest information to determine travel status and removes it from summaries. You can use `updated_since` with summaries. Omit `summary_only` for custom `fields`, `fields_exclude` or `deleted=true`.
+
 ## Development
 
 ```sh
