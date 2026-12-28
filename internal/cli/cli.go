@@ -2114,12 +2114,28 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if len(args) == 0 || (args[0] != "list" && args[0] != "ls" && args[0] != "show") {
 		return usageError("use list or show with --trip")
 	}
-	fs, err := parseFlags(args[1:])
+	fs, err := parseFlags(args[1:], "summary-only")
 	if err != nil {
 		return err
 	}
+	human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
+	summaryOnly := fs.Has("summary-only")
+	if !summaryOnly && slices.Contains(args[1:], "--summary-only") {
+		return usageError("missing option value before --summary-only")
+	}
+	if summaryOnly {
+		if resource != "emails" || args[0] == "show" {
+			return usageError("--summary-only is available only for booking-emails list")
+		}
+		if len(fs.values["summary-only"]) != 1 || fs.String("summary-only") != "true" {
+			return usageError("use --summary-only once without a value")
+		}
+		if human {
+			return usageError("use --summary-only with --json, --quiet or redirected output")
+		}
+	}
 	for flag := range fs.values {
-		if flag == "updated-since" && args[0] != "show" {
+		if flag == "summary-only" || (flag == "updated-since" && args[0] != "show") {
 			continue
 		}
 		if flag != "trip" && flag != "in" && flag != "parent" {
@@ -2162,7 +2178,7 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 		return usageError("--updated-since requires an RFC3339 timestamp with a timezone")
 	}
 	client := a.client
-	if resource == "emails" && a.out.IsTerminal && !a.out.JSON && !a.out.Quiet {
+	if resource == "emails" && (human || summaryOnly) {
 		client = client.WithBookingEmailMetadataOnly()
 	}
 	resp, err := client.RequestAllPages(ctx, "GET", path, query, nil)
@@ -2170,6 +2186,12 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 		return err
 	}
 	items := results(resp.Data)
+	if summaryOnly {
+		resp.Data, err = bookingEmailSummaries(items)
+		if err != nil {
+			return err
+		}
+	}
 	result := output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(items), resource)}
 	switch resource {
 	case "emails":
@@ -2551,7 +2573,7 @@ func commandCatalog() []commandSpec {
 		{
 			Name:        "booking-emails",
 			Usage:       "tripsy booking-emails <list|show> --trip ID [--parent type:id]",
-			Summary:     "Read booking emails attached to a trip or itinerary item.",
+			Summary:     "Read booking emails attached to a trip or itinerary item. Use list --summary-only --json for metadata.",
 			Subcommands: []string{"list", "show"},
 			Examples:    []string{"tripsy booking-emails list --trip 42 --updated-since 2026-06-07T00:00:00Z", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
 		},

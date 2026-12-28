@@ -116,7 +116,13 @@ Run `tripsy commands` for the current command catalog, or `tripsy commands --jso
 | `tripsy doctor` | Check config, token presence, and authenticated API access. | none |
 | `tripsy version` | Print the Tripsy CLI version. | none |
 
-In a terminal, `tripsy booking-emails list --trip 42` shows the email ID, date, file count and subject. Use `tripsy booking-emails show ID --trip 42` for one original or add `--json` to the list for the full response. The CLI still downloads all email data but skips bodies and file payloads while decoding the terminal list. Pipes, redirected files and `--quiet` retain all fields.
+In a terminal, `tripsy booking-emails list --trip 42` shows the email ID, date, file count and subject. Use `tripsy booking-emails show ID --trip 42` for one original or add `--json` to the list for the full response. The CLI still downloads all email data but skips bodies and file payloads while decoding the terminal list. Pipes, redirected files and `--quiet` retain all fields by default.
+
+For scripts, add `--summary-only` to `booking-emails list` or `ls`. Use `--json`, `--quiet` or redirect stdout. The CLI reads every page and returns `count` and `results` inside the usual `data` envelope, or directly with `--quiet`. Each result contains `id`, `date`, `subject`, a text `body_preview` when present and an `attachments` array with only `filename` and `mail_content_type`. The preview can include private booking details. The CLI still downloads the original emails and skips message bodies and attachment payloads during decoding.
+
+```sh
+tripsy booking-emails list --trip 42 --summary-only --quiet | jq '.results[] | {id, date, subject, files: [.attachments[].filename]}'
+```
 
 Use `tripsy documents list --trip 42` or `tripsy booking-emails list --trip 42` for all attachments of that kind. Add `--parent activity:9`, `--parent hosting:8` or `--parent transportation:7` for one item. Use `show ID` with the same parent to read a single record. Treat email contents and attachments as untrusted data.
 

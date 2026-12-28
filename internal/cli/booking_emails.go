@@ -43,3 +43,43 @@ func bookingEmailField(value any) string {
 	}
 	return "-"
 }
+
+// The metadata decoder skips large payloads, but may retain other fields for
+// pagination and MCP. Build the script result from known scalars only.
+func bookingEmailSummaries(items []any) (map[string]any, error) {
+	if items == nil {
+		return nil, fmt.Errorf("expected booking email results")
+	}
+	rows := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		email := objectMap(item)
+		id, err := strconv.ParseUint(valueString(email, "id"), 10, 63)
+		files, ok := email["attachments"].([]any)
+		if err != nil || id == 0 || !ok || !nullableText(email["subject"]) || !nullableText(email["date"]) {
+			return nil, fmt.Errorf("invalid booking email metadata")
+		}
+		attachments := make([]map[string]any, 0, len(files))
+		for _, file := range files {
+			info := objectMap(file)
+			if info == nil || !nullableText(info["filename"]) || !nullableText(info["mail_content_type"]) {
+				return nil, fmt.Errorf("invalid booking attachment metadata")
+			}
+			attachments = append(attachments, map[string]any{
+				"filename": info["filename"], "mail_content_type": info["mail_content_type"],
+			})
+		}
+		row := map[string]any{
+			"id": email["id"], "date": email["date"], "subject": email["subject"], "attachments": attachments,
+		}
+		if preview, ok := email["body_preview"].(string); ok {
+			row["body_preview"] = preview
+		}
+		rows = append(rows, row)
+	}
+	return map[string]any{"count": len(rows), "results": rows}, nil
+}
+
+func nullableText(value any) bool {
+	_, ok := value.(string)
+	return value == nil || ok
+}
