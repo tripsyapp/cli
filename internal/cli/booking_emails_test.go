@@ -55,8 +55,9 @@ func TestBookingEmailFullOutput(t *testing.T) {
 		{"documents", "documents list", terminal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			const page = `{"results":[{"id":9007199254740993,"content":"private","attachments":[{"payload":"full payload"}]}]}`
 			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
-				io.WriteString(w, `{"results":[{"id":1,"content":"private","attachments":[{"payload":"full payload"}]}]}`)
+				io.WriteString(w, page)
 			})
 			a.out = tc.out
 			a.args = append(strings.Fields(tc.cmd), "--trip", "42")
@@ -64,7 +65,17 @@ func TestBookingEmailFullOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := a.stdout.(*bytes.Buffer).Bytes()
-			if !json.Valid(got) || !bytes.Contains(got, []byte("full payload")) || !bytes.Contains(got, []byte("private")) {
+			var original any
+			dec := json.NewDecoder(strings.NewReader(page))
+			dec.UseNumber()
+			if err := dec.Decode(&original); err != nil {
+				t.Fatal(err)
+			}
+			var want bytes.Buffer
+			if err := output.Render(&want, tc.out, output.Result{Data: original, Summary: "1 attached emails"}); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want.Bytes()) {
 				t.Errorf("expected original JSON, got %s", got)
 			}
 		})
@@ -102,6 +113,53 @@ func BenchmarkBookingEmailTerminalList(b *testing.B) {
 				if err := output.Render(io.Discard, output.Options{IsTerminal: true}, result); err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+func TestBookingEmailTerminalBareArray(t *testing.T) {
+	a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"id":9007199254740993,"subject":"Calendar","content":"private","attachments":[{"payload":"private"}]}]`)
+	})
+	a.out = output.Options{IsTerminal: true}
+	a.args = []string{"booking-emails", "list", "--trip", "42"}
+	if err := a.execute(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(strings.Fields(a.stdout.(*bytes.Buffer).String()), " ")
+	if !strings.Contains(got, "9007199254740993 - 1 Calendar") || strings.Contains(got, "private") {
+		t.Fatalf("unexpected table %q", got)
+	}
+}
+
+func TestBookingEmailTerminalInvalidSecondPage(t *testing.T) {
+	for name, page := range map[string]string{
+		"duplicate":  `{"results":[{"private":true,"private":false}]}`,
+		"trailing":   `{"results":[]} private`,
+		"attachment": `{"results":[{"attachments":[{"payload":"private\x"}]}]}`,
+		"dropped":    `{"results":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "2" {
+					io.WriteString(w, `{"results":[{"id":1,"subject":"private"}],"next":"/v2/trip/42/emails?page=2"}`)
+					return
+				}
+				if name == "dropped" {
+					w.Header().Set("Content-Length", "500")
+				}
+				io.WriteString(w, page)
+			})
+			defer cleanup()
+			a.out = output.Options{IsTerminal: true}
+			a.args = []string{"booking-emails", "list", "--trip", "42"}
+			err := a.execute(t.Context())
+			if err == nil || a.stdout.(*bytes.Buffer).Len() != 0 {
+				t.Fatal("expected failure without a partial table")
+			}
+			if msg := userFacingError(err); msg != "could not read the booking email list" && msg != "unexpected EOF" {
+				t.Errorf("unexpected decoder message %q", msg)
 			}
 		})
 	}

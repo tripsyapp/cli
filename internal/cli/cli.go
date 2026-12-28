@@ -2080,7 +2080,11 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if len(fs.positionals) != 0 {
 		return usageError("list takes no attachment id")
 	}
-	resp, err := a.client.RequestAllPages(ctx, "GET", path, nil, nil)
+	client := a.client
+	if resource == "emails" && a.out.IsTerminal && !a.out.JSON && !a.out.Quiet {
+		client = client.WithBookingEmailMetadataOnly()
+	}
+	resp, err := client.RequestAllPages(ctx, "GET", path, nil, nil)
 	if err != nil {
 		return err
 	}
