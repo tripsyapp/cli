@@ -458,6 +458,8 @@ TRIPSY_API_BASE=https://api.tripsy.app
 
 With those values, unauthenticated tool calls to `/` and `/mcp` receive HTTP `401` with a `WWW-Authenticate` challenge pointing at `https://mcp.tripsy.app/.well-known/oauth-protected-resource`. Clients can use that challenge to sign in and retry the call. That metadata advertises `https://my.tripsy.app` as the OAuth authorization server and validates OAuth bearer access tokens through `https://my.tripsy.app/oauth/userinfo`.
 
+If you set `TRIPSY_OAUTH_USERINFO_ENDPOINT`, keep each `401` or `403` response body at or below 1 MiB after decompression. The MCP server tries `/v1/me` only on a complete rejection. If the body is interrupted or oversized, MCP returns HTTP `500` without fallback.
+
 ## MCP Tools
 
 The MCP server exposes the tools below. Most tools operate within the authenticated Tripsy account and accessible trips. Invitations, external document links and metadata URLs, and document byte uploads advertise `openWorldHint: true` because they can reach external recipients, websites, or S3 storage. Inbox updates also conservatively advertise this hint for moves that make imported email content and attachments available to destination-trip collaborators.
