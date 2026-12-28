@@ -11,16 +11,21 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 const DefaultBaseURL = "https://api.tripsy.app"
 
 type Client struct {
-	BaseURL    string
-	Token      string
-	AuthScheme string
-	HTTPClient *http.Client
+	BaseURL           string
+	Token             string
+	AuthScheme        string
+	HTTPClient        *http.Client
+	discardErrorBody  bool
+	emailMetadataOnly bool
+	// RequireJSON rejects nonempty successful replies that are not a single JSON value.
+	RequireJSON bool
 }
 
 type Response struct {
@@ -28,7 +33,11 @@ type Response struct {
 	Data       any
 }
 
-var ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+var (
+	ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+	ErrResponseSizeLimit  = errors.New("response size limit exceeded, request fewer fields or a shorter range")
+	ErrPageLimit          = errors.New("page limit exceeded, narrow the requested range")
+)
 
 type Error struct {
 	StatusCode int
@@ -44,6 +53,19 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("Tripsy API returned HTTP %d: %s", e.StatusCode, body)
 }
 
+// The Go default keeps only two idle HTTP/1.1 connections per host. Keep
+// enough for parallel MCP reads without changing the process-wide defaults,
+// the overall idle limit, the idle timeout or HTTP/2 negotiation.
+var sharedTransport = sync.OnceValue(func() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil // Continue using the custom default RoundTripper.
+	}
+	transport := base.Clone()
+	transport.MaxIdleConnsPerHost = 16
+	return transport
+})
+
 func NewClient(baseURL, token string) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultBaseURL
@@ -52,9 +74,22 @@ func NewClient(baseURL, token string) *Client {
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Token:   token,
 		HTTPClient: &http.Client{
-			Timeout: 60 * time.Second, CheckRedirect: checkRedirect,
+			Transport:     sharedTransport(),
+			Timeout:       60 * time.Second,
+			CheckRedirect: checkRedirect,
 		},
 	}
+}
+
+// WithoutErrorBody shares the HTTP transport but discards error details on
+// requests from the returned client, leaving the original client unchanged.
+func (c *Client) WithoutErrorBody() *Client {
+	if c == nil {
+		return nil
+	}
+	client := *c
+	client.discardErrorBody = true
+	return &client
 }
 
 func (c *Client) Request(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
@@ -143,19 +178,49 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	limit := *remaining
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
+		if c.discardErrorBody {
+			// Read to the same limit so truncated responses still fail and
+			// complete responses leave the connection available for reuse.
+			n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit+1))
+			if err != nil {
+				return nil, err
+			}
+			if n > limit {
+				return nil, &Error{StatusCode: resp.StatusCode}
+			}
+			*remaining -= n
+			return &Response{StatusCode: resp.StatusCode}, &Error{StatusCode: resp.StatusCode}
+		}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
+	// Skip plain GET bodies that cannot fit. A compressed length is not
+	// a decoded byte count, and a small or missing length proves nothing.
+	oversized := resp.ContentLength > limit && req.Method == http.MethodGet &&
+		resp.StatusCode == http.StatusOK && !resp.Uncompressed && resp.Header.Get("Content-Encoding") == ""
+	var raw []byte
+	if !oversized {
+		if c.emailMetadataOnly && resp.StatusCode < 400 {
+			return readBookingEmailPage(resp, remaining)
+		}
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	if int64(len(raw)) > limit {
+	if oversized || int64(len(raw)) > limit {
 		if resp.StatusCode >= 400 {
 			return nil, &Error{StatusCode: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
+		return nil, ErrResponseSizeLimit
 	}
 	*remaining -= int64(len(raw))
+	if c.RequireJSON && resp.StatusCode < 400 {
+		data, err := parseJSONResponse(raw)
+		if err != nil {
+			return nil, err
+		}
+		return &Response{StatusCode: resp.StatusCode, Data: data}, nil
+	}
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
@@ -166,6 +231,8 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	return result, nil
 }
+
+var ErrIncompleteList = errors.New("Incomplete list. Retry the request.")
 
 func (c *Client) RequestAllPages(ctx context.Context, method, path string, query url.Values, body any) (*Response, error) {
 	if !strings.EqualFold(method, http.MethodGet) {
@@ -183,20 +250,22 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 	if !ok {
 		return resp, nil
 	}
-	items, ok := root["results"].([]any)
-	if !ok {
-		return resp, nil
+	next, err := paginationNext(root)
+	if err != nil {
+		return nil, err
 	}
-
-	next := paginationNext(root)
 	if next == "" {
 		return resp, nil
+	}
+	items, ok := root["results"].([]any)
+	if !ok {
+		return nil, ErrIncompleteList
 	}
 
 	visited := map[string]bool{}
 	for next != "" {
 		if len(visited) >= maxListPages-1 {
-			return nil, fmt.Errorf("page limit exceeded, narrow the requested range")
+			return nil, ErrPageLimit
 		}
 		if visited[next] {
 			return nil, fmt.Errorf("pagination loop detected at %s", next)
@@ -225,14 +294,17 @@ func (c *Client) RequestAllPages(ctx context.Context, method, path string, query
 		}
 		pageRoot, ok := pageResp.Data.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("paginated response page %s was not a JSON object", next)
+			return nil, ErrIncompleteList
 		}
 		pageItems, ok := pageRoot["results"].([]any)
 		if !ok {
-			return nil, fmt.Errorf("paginated response page %s did not include results", next)
+			return nil, ErrIncompleteList
+		}
+		next, err = paginationNext(pageRoot)
+		if err != nil {
+			return nil, err
 		}
 		items = append(items, pageItems...)
-		next = paginationNext(pageRoot)
 	}
 
 	root["results"] = items
@@ -315,16 +387,18 @@ func (c *Client) uploadDocument(ctx context.Context, uploadURL, bucket string, h
 	return nil
 }
 
-func paginationNext(root map[string]any) string {
-	value, ok := root["next"]
-	if !ok || value == nil {
-		return ""
+// Only an absent, null or empty link ends the list. A malformed link
+// must not turn the pages collected so far into a successful response.
+func paginationNext(root map[string]any) (string, error) {
+	value := root["next"]
+	if value == nil {
+		return "", nil
 	}
 	next, ok := value.(string)
 	if !ok {
-		return ""
+		return "", ErrIncompleteList
 	}
-	return strings.TrimSpace(next)
+	return strings.TrimSpace(next), nil
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -363,6 +437,21 @@ func addQuery(u *url.URL, query url.Values) {
 		}
 	}
 	u.RawQuery = values.Encode()
+}
+
+// An upstream service may return an HTML error page with HTTP 200. MCP
+// accepts an empty response or one complete JSON value regardless of headers.
+func parseJSONResponse(raw []byte) (any, error) {
+	if len(bytes.Trim(raw, " \r\n\t")) == 0 {
+		return nil, nil
+	}
+	var data any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil || len(bytes.Trim(raw[decoder.InputOffset():], " \r\n\t")) > 0 {
+		return nil, errors.New("invalid API response")
+	}
+	return data, nil
 }
 
 func parseBody(contentType string, raw []byte) any {

@@ -23,6 +23,9 @@ func TransportationTypes() []string {
 // TransportationTypeError includes the original value for CLI diagnostics.
 type TransportationTypeError string
 
+// ErrTransportationTypeNotString contains only fixed guidance for clients.
+const ErrTransportationTypeNotString TransportationTypeError = "transportation_type must be a string; allowed values: " + transportationTypeSlugs
+
 func (e TransportationTypeError) Error() string { return string(e) }
 
 func validateTransportationType(value string) error {
@@ -74,7 +77,7 @@ func validateTransportationFields(method, target string, fields map[string]json.
 	}
 	slug, ok := value.(string)
 	if !ok {
-		return TransportationTypeError("transportation_type must be a string; allowed values: " + transportationTypeSlugs)
+		return ErrTransportationTypeNotString
 	}
 	return validateTransportationType(slug)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,11 +40,22 @@ type documentUpdateInput struct {
 	TransportationID *string `json:"transportation_id,omitempty" jsonschema:"Move to this transportation. Omit trip_id."`
 }
 
+const errDocumentSize clientError = "content_length must be between 1 and 26214400 bytes"
+
+type documentSize int64
+
+func (n *documentSize) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*int64)(n)); err != nil {
+		return errDocumentSize
+	}
+	return nil
+}
+
 type documentUploadPrepareInput struct {
 	attachmentParentInput
-	Filename      string `json:"filename" jsonschema:"File basename including extension; never a path on the MCP server."`
-	ContentType   string `json:"content_type" jsonschema:"File MIME type, for example application/pdf."`
-	ContentLength int64  `json:"content_length" jsonschema:"Exact size in bytes, between 1 and 26214400 (25 MiB)."`
+	Filename      string       `json:"filename" jsonschema:"File basename including extension; never a path on the MCP server."`
+	ContentType   string       `json:"content_type" jsonschema:"File MIME type, for example application/pdf."`
+	ContentLength documentSize `json:"content_length" jsonschema:"Exact size in bytes, between 1 and 26214400 (25 MiB)."`
 }
 
 type documentUploadInput struct {
@@ -55,12 +67,86 @@ type documentUploadInput struct {
 	Description   string `json:"description,omitempty" jsonschema:"Optional description."`
 }
 
-func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in attachmentParentInput) (*mcp.CallToolResult, any, error) {
-	path, err := attachmentPath(in, "v2", "documents")
+type documentListInput struct {
+	attachmentListInput
+	SummaryOnly bool `json:"summary_only,omitempty" jsonschema:"Prefer true to browse document IDs, titles, file types and linked itinerary IDs without URL fields. Use tripsy_documents_show for metadata or tripsy_documents_get for a download URL."`
+}
+
+func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in documentListInput) (*mcp.CallToolResult, any, error) {
+	result, err := s.listAttachments(ctx, req, in.attachmentListInput, "documents", "Attached documents")
+	if err != nil || !in.SummaryOnly {
+		return toolOutput(result, err)
+	}
+	summaries, err := documentSummaries(result["data"], in.attachmentParentInput)
 	if err != nil {
 		return nil, nil, err
 	}
-	return toolOutput(s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached documents"))
+	result["data"] = summaries
+	result["summary"] = "Document summaries. Use tripsy_documents_show for metadata or tripsy_documents_get for a download URL."
+	return toolOutput(result, nil)
+}
+
+// Project only known scalar fields before the SDK creates text and structured
+// content. Trip lists include private links and entire linked itinerary items.
+func documentSummaries(data any, scope attachmentParentInput) (map[string]any, error) {
+	root, _ := data.(map[string]any)
+	rows, ok := root["results"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected document results")
+	}
+	summaries := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		doc, _ := row.(map[string]any)
+		id := identityField(doc, "id")
+		if !validDocumentSummaryID(id) {
+			return nil, fmt.Errorf("invalid document id")
+		}
+		entry := map[string]any{"id": id}
+		for _, field := range []string{"title", "file_type"} {
+			if text, ok := doc[field].(string); ok {
+				entry[field] = text
+			}
+		}
+		summaries = append(summaries, entry)
+		// A child route is scoped to the requested item and omits relations.
+		if parent := strings.TrimSpace(scope.ParentType); parent != "" && parent != "trip" {
+			parentID := strings.TrimSpace(scope.ParentID)
+			if !validDocumentSummaryID(parentID) {
+				return nil, fmt.Errorf("invalid document parent id")
+			}
+			entry[parent+"_ids"] = []string{parentID}
+			continue
+		}
+		for _, relation := range []struct{ field, key string }{
+			{"activities", "activity_ids"}, {"hostings", "hosting_ids"}, {"transportations", "transportation_ids"},
+		} {
+			if doc[relation.field] == nil {
+				continue
+			}
+			items, ok := doc[relation.field].([]any)
+			if !ok {
+				return nil, fmt.Errorf("invalid linked document items")
+			}
+			ids := make([]string, 0, len(items))
+			for _, item := range items {
+				id := identityField(item, "id")
+				if !validDocumentSummaryID(id) {
+					return nil, fmt.Errorf("invalid linked document id")
+				}
+				ids = append(ids, id)
+			}
+			if len(ids) > 0 {
+				entry[relation.key] = ids
+			}
+		}
+	}
+	return map[string]any{"count": len(summaries), "results": summaries}, nil
+}
+
+// The API routes use positive decimal IDs. Reject arbitrary strings in ID fields.
+func validDocumentSummaryID(id string) bool {
+	n, err := strconv.ParseUint(id, 10, 63)
+	return err == nil && n > 0
 }
 
 func (s *service) documentShow(ctx context.Context, req *mcp.CallToolRequest, in attachmentShowInput) (*mcp.CallToolResult, any, error) {
@@ -99,7 +185,19 @@ func (s *service) documentAttach(ctx context.Context, req *mcp.CallToolRequest, 
 	if in.UploadToken != "" {
 		payload["upload_token"] = in.UploadToken
 	}
-	return toolOutput(s.do(ctx, req, "POST", path, nil, payload, "Document attached"))
+	response, err := s.request(ctx, req, "POST", path, nil, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Every attachment route returns the created document. A 2xx response
+	// without confirmation may still have saved it, so do not retry here.
+	document, _ := response.Data.(map[string]any)
+	id, parseErr := strconv.ParseUint(identityField(document, "id"), 10, 63)
+	failed := document["detail"] != nil || document["error"] != nil || document["errors"] != nil || document["success"] == false
+	if parseErr != nil || id == 0 || failed {
+		return nil, nil, clientError("Attachment unconfirmed. Check the destination with tripsy_documents_list before retrying.")
+	}
+	return nil, envelope(response, "Document attached"), nil
 }
 
 func (s *service) documentUpdate(ctx context.Context, req *mcp.CallToolRequest, in documentUpdateInput) (*mcp.CallToolResult, any, error) {
@@ -143,14 +241,14 @@ func documentUploadPayload(in documentUploadPrepareInput) (map[string]any, error
 		return nil, clientError("content_type is required")
 	}
 	if in.ContentLength < 1 || in.ContentLength > maxDocumentBytes {
-		return nil, clientError("content_length must be between 1 and 26214400 bytes")
+		return nil, errDocumentSize
 	}
 	parentType := firstNonEmpty(strings.TrimSpace(in.ParentType), "trip")
 	parentID := strings.TrimSpace(in.ParentID)
 	if parentType == "trip" {
 		parentID = strings.TrimSpace(in.TripID)
 	}
-	return map[string]any{"purpose": "document", "visibility": "private", "parent_type": parentType, "parent_id": parentID, "filename": in.Filename, "content_type": in.ContentType, "content_length": in.ContentLength}, nil
+	return map[string]any{"purpose": "document", "visibility": "private", "parent_type": parentType, "parent_id": parentID, "filename": in.Filename, "content_type": in.ContentType, "content_length": int64(in.ContentLength)}, nil
 }
 
 func (s *service) documentUploadPrepare(ctx context.Context, req *mcp.CallToolRequest, in documentUploadPrepareInput) (*mcp.CallToolResult, any, error) {
@@ -172,7 +270,7 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	if len(content) > maxInlineDocumentBytes {
 		return nil, nil, clientError("inline documents must be at most 8 MiB")
 	}
-	payload, err := documentUploadPayload(documentUploadPrepareInput{attachmentParentInput: in.attachmentParentInput, Filename: in.Filename, ContentType: in.ContentType, ContentLength: int64(len(content))})
+	payload, err := documentUploadPayload(documentUploadPrepareInput{attachmentParentInput: in.attachmentParentInput, Filename: in.Filename, ContentType: in.ContentType, ContentLength: documentSize(len(content))})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -184,21 +282,22 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, nil, err
 	}
+	const errPreparation clientError = "Document preparation failed. No file bytes were uploaded."
 	info, ok := response.Data.(map[string]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("invalid storage upload response")
+		return nil, nil, errPreparation
 	}
 	value := func(key string) string { str, _ := info[key].(string); return str }
 	key, receipt := value("object_key"), value("upload_token")
 	if !validDocumentObjectKey(key) || receipt == "" || value("visibility") != "private" || value("method") != "PUT" {
-		return nil, nil, fmt.Errorf("API did not return a private document upload receipt")
+		return nil, nil, errPreparation
 	}
 	headers := map[string]string{}
 	if fields, ok := info["headers"].(map[string]any); ok {
 		for field, val := range fields {
 			str, ok := val.(string)
 			if !ok {
-				return nil, nil, fmt.Errorf("invalid upload headers")
+				return nil, nil, errPreparation
 			}
 			headers[field] = str
 		}
@@ -209,9 +308,18 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	attach := documentAttachInput{attachmentParentInput: in.attachmentParentInput, URL: key, FileType: in.ContentType, UploadToken: receipt, Title: firstNonEmpty(in.Title, in.Filename), Description: in.Description}
 	result, output, err := s.documentAttach(ctx, req, attach)
 	if err != nil {
-		recovery := map[string]any{"error": publicToolError(err).Error(), "uploaded": true, "retry_tool": "tripsy_documents_attach", "retry_arguments": attach, "guidance": "File bytes were uploaded. Retry attachment with these arguments before the receipt expires; do not upload the bytes again."}
+		// A lost response can follow a successful attachment. Replaying the
+		// same receipt can create another document.
+		recovery := map[string]any{
+			"error":           publicToolError(err).Error(),
+			"uploaded":        true,
+			"retry_tool":      "tripsy_documents_attach",
+			"retry_arguments": attach,
+			"guidance": "Check the destination with tripsy_documents_list. Use tripsy_documents_show to compare each candidate's url with retry_arguments.url. " +
+				"Retry the attachment only if you confirm it is missing. Use the same arguments before the receipt expires. Do not upload the bytes again.",
+		}
 		// The SDK only turns typed output into content for successful calls.
-		payload, err := json.Marshal(map[string]any{"summary": "File uploaded but attachment failed", "data": recovery})
+		payload, err := json.Marshal(map[string]any{"summary": "File uploaded. Attachment unconfirmed.", "data": recovery})
 		if err != nil {
 			return nil, nil, err
 		}

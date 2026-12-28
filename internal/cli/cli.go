@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -995,6 +996,34 @@ func (a *app) deletedTrips(ctx context.Context, fs *flagSet) error {
 	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d deleted trip IDs across all travel statuses", len(results(resp.Data))), Human: formatObjects("Deleted trip IDs", resp.Data, "id")})
 }
 
+func formatTripIndex(entries []any) string {
+	if len(entries) == 0 {
+		return "No trips.\n"
+	}
+	var b strings.Builder
+	b.WriteString("Trips (including followed trips)\n")
+	for _, entry := range entries {
+		// Keep all API values on one terminal line.
+		text := func(key string) string {
+			quoted := strconv.Quote(valueString(entry, key))
+			return quoted[1 : len(quoted)-1]
+		}
+		fmt.Fprintf(&b, "%s  %s", text("id"), text("name"))
+		if dated, present := objectMap(entry)["has_dates"].(bool); present {
+			if dated {
+				fmt.Fprintf(&b, "  %s to %s", firstNonEmpty(text("starts_at"), "?"), firstNonEmpty(text("ends_at"), "?"))
+			} else {
+				b.WriteString("  Undated")
+			}
+			if zone := text("timezone"); zone != "" {
+				fmt.Fprintf(&b, "  %s", zone)
+			}
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 func (a *app) trips(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1004,8 +1033,26 @@ func (a *app) trips(ctx context.Context, args []string) error {
 	}
 
 	switch args[0] {
+	case "index":
+		includeDates := len(args) == 2 && args[1] == "--dates"
+		if len(args) != 1 && !includeDates {
+			return usageError("usage: tripsy trips index [--dates]")
+		}
+		resp, err := a.client.RequestAllPages(ctx, http.MethodGet, "/v2/trips/", api.TripIndexQuery(includeDates), nil)
+		if err != nil {
+			return err
+		}
+		index, err := api.TripIndex(resp.Data, includeDates)
+		if err != nil {
+			return err
+		}
+		return a.render(output.Result{
+			Data:        index,
+			Summary:     fmt.Sprintf("%d trips including followed trips", len(results(index))),
+			FormatHuman: func() string { return formatTripIndex(results(index)) },
+		})
 	case "list", "ls":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
@@ -1032,11 +1079,11 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
 			FormatHuman: func() string {
-				return formatObjects("Trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+				return formatTripList("Trips", resp.Data, fs)
 			},
 		})
 	case "following", "friends":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
@@ -1063,7 +1110,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
 			FormatHuman: func() string {
-				return formatObjects("Following trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+				return formatTripList("Following trips", resp.Data, fs)
 			},
 		})
 	case "show", "get":
@@ -1250,6 +1297,35 @@ var expenseResource = resourceSpec{
 	Columns:      []string{"id", "title", "date", "price", "currency"},
 }
 
+func formatCategoryDetails(items []any, query url.Values) string {
+	// Honor field selection even if the API returns a full category.
+	fields := strings.Split(api.JoinFields(query["fields"]), ",")
+	excluded := strings.Split(api.JoinFields(query["fields!"]), ",")
+	var b strings.Builder
+	zones := displayZones{}
+	for _, item := range items {
+		row := objectMap(item)
+		category := make(map[string]any, len(customCategoryDetailFields))
+		for _, key := range customCategoryDetailFields {
+			if (query.Has("fields") && !slices.Contains(fields, key)) || slices.Contains(excluded, key) {
+				continue
+			}
+			value, ok := row[key]
+			if !ok || !isDetailScalar(value) {
+				continue
+			}
+			// Category labels are user-controlled. Keep each value on its own line.
+			if text, ok := value.(string); ok && strings.ContainsFunc(text, func(r rune) bool { return !strconv.IsPrint(r) }) {
+				quoted := strconv.Quote(text)
+				value = quoted[1 : len(quoted)-1]
+			}
+			category[key] = value
+		}
+		zones.writeFullObject(&b, "Category", category, customCategoryDetailFields)
+	}
+	return b.String()
+}
+
 func (a *app) categories(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1260,11 +1336,12 @@ func (a *app) categories(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
-		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/categories", commonListQuery(fs), nil)
+		query := commonListQuery(fs)
+		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/categories", query, nil)
 		if err != nil {
 			return err
 		}
@@ -1276,6 +1353,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 				{Action: "create", Cmd: "tripsy categories create --name <name> --slug <slug>"},
 			},
 			FormatHuman: func() string {
+				if items := results(resp.Data); fs.Bool("details") && !fs.Bool("deleted") && len(items) > 0 {
+					return formatCategoryDetails(items, query)
+				}
 				return formatObjects("Categories", resp.Data, "id", "slug", "name", "icon_name", "color")
 			},
 		})
@@ -1400,7 +1480,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		query = spec.readResponseQuery(query)
 		// Terminal tables only need the displayed columns and the zones for local times.
 		human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
-		details := fs.Bool("details") && spec.ReadListPath != "" && !fs.Bool("deleted")
+		details := fs.Bool("details") && !fs.Bool("deleted")
 		explicitFields := fs.Has("fields") || fs.Has("fields-exclude") || fs.Has("without-fields")
 		if human && !details && len(spec.ListTimezones) > 0 && !query.Has("deleted") && !explicitFields {
 			query.Set("fields", api.JoinFields(slices.Concat(spec.Columns, spec.ListTimezones)))
@@ -1636,6 +1716,29 @@ func (a *app) emails(ctx context.Context, args []string) error {
 	}
 }
 
+// Show the list's previews without fetching original messages and their files.
+// Email content is untrusted. Escape terminal controls and skip nested values.
+func formatInboxDetails(items []any) string {
+	if len(items) == 0 {
+		return "No inbox.\n"
+	}
+	var b strings.Builder
+	for _, item := range items {
+		email := objectMap(item)
+		b.WriteString("Inbox email\n")
+		for _, field := range []string{"id", "date", "subject", "body_preview", "attachments_count"} {
+			switch v := email[field].(type) {
+			case string:
+				quoted := strconv.Quote(v)
+				fmt.Fprintf(&b, "  %s: %s\n", field, quoted[1:len(quoted)-1])
+			case json.Number:
+				fmt.Fprintf(&b, "  %s: %s\n", field, v)
+			}
+		}
+	}
+	return b.String()
+}
+
 func (a *app) inbox(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1646,6 +1749,10 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
+		fs, err := parseFlags(args[1:], "details")
+		if err != nil {
+			return err
+		}
 		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/automation/emails", nil, nil)
 		if err != nil {
 			return err
@@ -1657,7 +1764,12 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 				{Action: "show", Cmd: "tripsy inbox show <id>"},
 				{Action: "move", Cmd: "tripsy inbox update <id> --trip-id <trip-id>"},
 			},
-			FormatHuman: func() string { return formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count") },
+			FormatHuman: func() string {
+				if fs.Bool("details") {
+					return formatInboxDetails(results(resp.Data))
+				}
+				return formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count")
+			},
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -2049,11 +2161,30 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if len(args) == 0 || (args[0] != "list" && args[0] != "ls" && args[0] != "show") {
 		return usageError("use list or show with --trip")
 	}
-	fs, err := parseFlags(args[1:])
+	fs, err := parseFlags(args[1:], "summary-only")
 	if err != nil {
 		return err
 	}
+	human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
+	summaryOnly := fs.Has("summary-only")
+	if !summaryOnly && slices.Contains(args[1:], "--summary-only") {
+		return usageError("missing option value before --summary-only")
+	}
+	if summaryOnly {
+		if resource != "emails" || args[0] == "show" {
+			return usageError("--summary-only is available only for booking-emails list")
+		}
+		if len(fs.values["summary-only"]) != 1 || fs.String("summary-only") != "true" {
+			return usageError("use --summary-only once without a value")
+		}
+		if human {
+			return usageError("use --summary-only with --json, --quiet or redirected output")
+		}
+	}
 	for flag := range fs.values {
+		if flag == "summary-only" || (flag == "updated-since" && args[0] != "show") {
+			continue
+		}
 		if flag != "trip" && flag != "in" && flag != "parent" {
 			return usageError("unsupported flag --%s", flag)
 		}
@@ -2075,16 +2206,47 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 		if err != nil {
 			return err
 		}
+		if resource == "emails" && a.out.IsTerminal && !a.out.JSON && !a.out.Quiet {
+			return writeBookingEmail(a.stdout, resp.Data)
+		}
 		return a.render(output.Result{Data: resp.Data, Summary: "Attached " + strings.TrimSuffix(resource, "s")})
 	}
 	if len(fs.positionals) != 0 {
 		return usageError("list takes no attachment id")
 	}
-	resp, err := a.client.RequestAllPages(ctx, "GET", path, nil, nil)
+	var since *string
+	if values := fs.All("updated-since"); len(values) > 1 {
+		return usageError("supply --updated-since only once")
+	} else if len(values) == 1 {
+		since = &values[0]
+	}
+	query, ok := api.AttachmentListQuery(since)
+	if !ok {
+		return usageError("--updated-since requires an RFC3339 timestamp with a timezone")
+	}
+	client := a.client
+	if resource == "emails" && (human || summaryOnly) {
+		client = client.WithBookingEmailMetadataOnly()
+	}
+	resp, err := client.RequestAllPages(ctx, "GET", path, query, nil)
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(results(resp.Data)), resource)})
+	items := results(resp.Data)
+	if summaryOnly {
+		resp.Data, err = bookingEmailSummaries(items)
+		if err != nil {
+			return err
+		}
+	}
+	result := output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(items), resource)}
+	switch resource {
+	case "emails":
+		result.FormatHuman = func() string { return formatBookingEmails(items) }
+	case "documents":
+		result.FormatHuman = func() string { return formatDocumentList(items, parent, id) }
+	}
+	return a.render(result)
 }
 
 func documentAttachPath(tripID, parentType, parentID string) string {
@@ -2386,17 +2548,25 @@ func commandCatalog() []commandSpec {
 		},
 		{
 			Name:        "trips",
-			Usage:       "tripsy trips <list|following|show|create|update|delete>",
-			Summary:     "List travelling trips, list followed trips, create, inspect, update, and soft-delete trips.",
-			Subcommands: []string{"list", "following", "show", "create", "update", "delete"},
+			Usage:       "tripsy trips <index|list|following|show|create|update|delete>",
+			Summary:     "Find trip IDs, list travelling or followed trips, create, inspect, update, and soft-delete trips.",
+			Subcommands: []string{"index", "list", "following", "show", "create", "update", "delete"},
 			Examples: []string{
+				"tripsy trips index",
+				"tripsy trips index --dates",
 				"tripsy trips list",
 				"tripsy trips following",
+				"tripsy trips list --details",
+				"tripsy trips following --details --fields name,description",
 				"tripsy trips list --deleted",
 				"tripsy trips create --name Italy --starts-at 2026-06-01 --ends-at 2026-06-15 --timezone Europe/Rome --cover-image-url 'https://images.unsplash.com/photo-1529260830199-42c24126f198?ixlib=rb-4.1.0'",
 				"tripsy trips update 42 --description 'Summer vacation'",
 			},
-			Gotchas: []string{"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.", "Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1."},
+			Gotchas: []string{
+				"Use trips index for IDs and names across all accessible active trips, including followed trips. Add --dates for trip dates and timezone. Use list or following for travel status.",
+				"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.",
+				"Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1.",
+			},
 		},
 		resourceCommandSpec("hostings", "hosting", "Hotel and lodging plans", "tripsy hostings create --trip 42 --name 'Hotel Eden' --starts-at 2026-06-01T14:00:00Z"),
 		resourceCommandSpec("activities", "activity", "Scheduled or unscheduled trip activities", "tripsy activities create --trip 42 --name 'Colosseum Tour' --activity-type tour --latitude 41.8902 --longitude 12.4922"),
@@ -2409,6 +2579,7 @@ func commandCatalog() []commandSpec {
 			Subcommands: []string{"list", "show", "create", "update", "replace", "delete"},
 			Examples: []string{
 				"tripsy categories list",
+				"tripsy categories list --details",
 				"tripsy categories create --name 'Golf Clubs' --slug golf-clubs --icon-name golf --color AABBCC",
 				"tripsy categories update 12 --color 112233",
 			},
@@ -2451,16 +2622,16 @@ func commandCatalog() []commandSpec {
 		{
 			Name:        "booking-emails",
 			Usage:       "tripsy booking-emails <list|show> --trip ID [--parent type:id]",
-			Summary:     "Read booking emails attached to a trip or itinerary item.",
+			Summary:     "Read booking emails attached to a trip or itinerary item. Use list --summary-only --json for metadata.",
 			Subcommands: []string{"list", "show"},
-			Examples:    []string{"tripsy booking-emails list --trip 42", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
+			Examples:    []string{"tripsy booking-emails list --trip 42 --updated-since 2026-06-07T00:00:00Z", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
 		},
 		{
 			Name:        "inbox",
 			Usage:       "tripsy inbox <list|show|update|delete>",
 			Summary:     "Review automation emails that still need manual handling.",
 			Subcommands: []string{"list", "show", "update", "delete"},
-			Examples:    []string{"tripsy inbox update 55 --trip-id 42", "tripsy inbox update 55 --subject 'Renamed itinerary email'"},
+			Examples:    []string{"tripsy inbox list --details", "tripsy inbox update 55 --trip-id 42", "tripsy inbox update 55 --subject 'Renamed itinerary email'"},
 		},
 		{
 			Name:        "documents",
@@ -2468,6 +2639,7 @@ func commandCatalog() []commandSpec {
 			Summary:     "Get download URLs, move documents, attach links, and upload files.",
 			Subcommands: []string{"list", "show", "get", "update", "attach", "upload", "delete"},
 			Examples: []string{
+				"tripsy documents list --trip 42 --updated-since 2026-06-07T00:00:00Z",
 				"tripsy documents get 280258",
 				"tripsy documents attach --trip 42 --url https://tripsy.app --title Tripsy",
 				"tripsy documents upload boarding-pass.pdf --trip 42 --parent transportation:303",
@@ -2513,9 +2685,9 @@ func resourceCommandSpec(plural, singular, summary, createExample string) comman
 	if plural == "expenses" {
 		updateArgs = "--price 82"
 	}
-	gotchas := []string{fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural)}
-	if plural == "activities" || plural == "hostings" || plural == "transportations" {
-		gotchas = append(gotchas, "Use list --details to print each item in show format in the terminal, with one request per page.")
+	gotchas := []string{
+		fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural),
+		"Use list --details to print each item in show format in the terminal, with one request per page.",
 	}
 	if plural == "transportations" {
 		gotchas = append(gotchas, api.TransportationTypeGuidance)

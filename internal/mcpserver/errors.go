@@ -24,16 +24,31 @@ func (e clientError) Error() string { return string(e) }
 // The SDK includes tool errors in the result text. Only forward known public
 // messages. Other errors can contain response bodies, URLs or credentials.
 func publicToolError(err error) error {
+	if errors.Is(err, api.ErrIncompleteList) {
+		return api.ErrIncompleteList
+	}
 	switch e := err.(type) {
 	case clientError:
 		return e
-	case *api.Error:
-		return fmt.Errorf("Tripsy API returned HTTP %d", e.StatusCode)
 	case api.TransportationTypeError:
+		if e == api.ErrTransportationTypeNotString {
+			return api.ErrTransportationTypeNotString
+		}
 		return errors.New(api.TransportationTypeGuidance)
 	}
-	if errors.Is(err, api.ErrSubscriptionUpdate) {
-		return api.ErrSubscriptionUpdate
+	// Return only the fixed guidance, never a wrapper or its context.
+	for _, safe := range []error{api.ErrSubscriptionUpdate, api.ErrResponseSizeLimit, api.ErrPageLimit} {
+		if errors.Is(err, safe) {
+			return safe
+		}
+	}
+	// Keep an explicit HTTP status even if the error also wraps a deadline.
+	var status *api.Error
+	if errors.As(err, &status) && status != nil {
+		return fmt.Errorf("Tripsy API returned HTTP %d", status.StatusCode)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("Tripsy request timed out. If you requested a change, check whether it was applied before retrying.")
 	}
 	return errors.New("Tripsy request failed")
 }

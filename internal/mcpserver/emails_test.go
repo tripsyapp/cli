@@ -156,3 +156,93 @@ func TestBookingEmailSummaryErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestShowEmailWithoutAttachmentPayloads(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	list, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		want := tool.Name == "tripsy_emails_show" || tool.Name == "tripsy_inbox_show"
+		if strings.Contains(toolSchemaString(t, tool), "omit_attachment_payloads") != want {
+			t.Errorf("unexpected omit_attachment_payloads schema for %s", tool.Name)
+		}
+	}
+	for _, tc := range []struct {
+		name, path string
+		args       map[string]any
+	}{
+		{"tripsy_emails_show", "/v2/trip/12/hosting/34/emails/56", map[string]any{"trip_id": "12", "parent_type": "hosting", "parent_id": "34", "id": "56"}},
+		{"tripsy_inbox_show", "/v1/automation/emails/56", map[string]any{"id": "56"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.RequestURI() != tc.path || r.Header.Get("Authorization") != "Token test-token" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				w.Write([]byte(`{"id":56,"subject":"Flight","content":"<p>Gate A</p>","body":"Gate A","body_html":"<p>Gate A</p>",
+		    "attachments":[{"filename":"flight.pdf","mail_content_type":"application/pdf","binary":"private bytes","payload":"private file","unknown":"private"}],
+		    "future_field":{"payload":"private file"}}`))
+			})
+			tc.args["omit_attachment_payloads"] = true
+			res := callTool(t, session, tc.name, tc.args)
+			wire, err := json.Marshal(res)
+			if err != nil || res.IsError || strings.Contains(string(wire), "private") {
+				t.Fatal("unexpected error or attachment content")
+			}
+			data := structuredMap(t, res)["data"].(map[string]any)
+			if data["id"] != "56" || data["subject"] != "Flight" || data["attachments_count"] != json.Number("1") {
+				t.Fatalf("missing metadata: %v", data)
+			}
+			if data["content"] != "<p>Gate A</p>" || data["body"] != "Gate A" || data["body_html"] != "<p>Gate A</p>" || !strings.Contains(toolText(res), "Gate A") {
+				t.Fatalf("missing body: %v", data)
+			}
+			if !reflect.DeepEqual(data["attachments"], []any{map[string]any{"filename": "flight.pdf", "mail_content_type": "application/pdf"}}) {
+				t.Fatal("file metadata changed")
+			}
+			tc.args["omit_attachment_payloads"] = false
+			if res := callTool(t, session, tc.name, tc.args); res.IsError || !strings.Contains(toolText(res), "private file") {
+				t.Fatal("explicit false omitted attachment")
+			}
+			tc.args["omit_attachment_payloads"] = true
+			setHandler(func(w http.ResponseWriter, r *http.Request) { http.Error(w, privateDetail, http.StatusForbidden) })
+			denied := callTool(t, session, tc.name, tc.args)
+			assertNoInternalDetails(t, denied)
+			if !denied.IsError || toolText(denied) != "Tripsy API returned HTTP 403" {
+				t.Fatal("permission error lost")
+			}
+		})
+	}
+}
+
+func TestBookingEmailSummaryInvalidPage(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for name, body := range map[string]string{
+		"trailing":             `{"results":[{"id":1}]} ` + privateDetail,
+		"duplicate":            `{"results":[{"id":1,"id":2}]}`,
+		"malformed attachment": `{"results":[{"id":1,"attachments":[{"payload":"` + privateDetail + `\x"}]}]}`,
+		"invalid utf8":         `{"results":[{"id":1,"content":"` + "\xff" + `"}]}`,
+		"invalid surrogate":    `{"results":[{"id":1,"subject":"\ud800"}]}`,
+		"dropped":              `{"results":[{"id":1}]}`,
+		"invalid id":           `{"results":[{"id":9223372036854775808}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "2" {
+					_, _ = w.Write([]byte(`{"results":[{"id":42,"subject":"` + privateDetail + `"}],"next":"/v2/trip/1/emails?page=2"}`))
+					return
+				}
+				if name == "dropped" {
+					w.Header().Set("Content-Length", "1024")
+				}
+				_, _ = w.Write([]byte(body))
+			})
+			res := callTool(t, session, "tripsy_emails_list", map[string]any{"trip_id": "1", "summary_only": true})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || toolText(res) != "Tripsy request failed" {
+				t.Fatalf("expected safe failure for %s", name)
+			}
+		})
+	}
+}

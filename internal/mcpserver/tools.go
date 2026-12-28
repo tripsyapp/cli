@@ -24,6 +24,10 @@ const tripFollowingAndDateHint = "With deleted=true, return all deleted IDs rega
 
 type emptyInput struct{}
 
+type tripIndexInput struct {
+	IncludeDates bool `json:"include_dates,omitempty" jsonschema:"Include timezone and has_dates. Only dated trips include starts_at and ends_at, which may be null."`
+}
+
 type statusInput struct {
 	Verbose bool `json:"verbose,omitempty" jsonschema:"When true and authenticated, include the current Tripsy profile in the status response."`
 }
@@ -49,6 +53,17 @@ type customCategoryUpdateInput struct {
 	Color    string         `json:"color,omitempty" jsonschema:"Hex RGB color without a leading #, such as AABBCC."`
 }
 
+// The SDK sends decoding errors directly to clients, before the handler
+// runs. Keep integer overflow diagnostics free of Go types and raw input.
+type tripDayCount int
+
+func (n *tripDayCount) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*int)(n)); err != nil {
+		return clientError("number_of_days is outside the supported integer range")
+	}
+	return nil
+}
+
 type tripCreateInput struct {
 	Data          map[string]any `json:"data,omitempty" jsonschema:"Optional raw Tripsy API fields. Prefer the typed top-level fields when possible; values here are merged first."`
 	Name          string         `json:"name,omitempty" jsonschema:"Trip name, such as Italy or Lisbon Birthday Weekend."`
@@ -58,7 +73,7 @@ type tripCreateInput struct {
 	EndsAt        string         `json:"ends_at,omitempty" jsonschema:"Trip end date as YYYY-MM-DD, for example 2026-06-15."`
 	CoverImageURL string         `json:"cover_image_url,omitempty" jsonschema:"Destination-specific real direct Unsplash CDN URL copied from an image result, for example https://images.unsplash.com/photo-1562869929-bda0650edb1f?ixid=...&ixlib=rb-4.1.0. Must use an images.unsplash.com/photo-<numeric timestamp>-<asset hash> path; do not use unsplash.com/photos/... or short IDs such as photo-nWdsya5_Yms. If the client has external URL access, check that the image URL is reachable and not a 404 before saving it."`
 	HasDates      *bool          `json:"has_dates,omitempty" jsonschema:"Whether the trip has explicit dates."`
-	NumberOfDays  *int           `json:"number_of_days,omitempty" jsonschema:"Number of days for an undated trip."`
+	NumberOfDays  *tripDayCount  `json:"number_of_days,omitempty" jsonschema:"Number of days for an undated trip."`
 	Hidden        *bool          `json:"hidden,omitempty" jsonschema:"Whether the trip should be hidden."`
 }
 
@@ -142,6 +157,11 @@ type listInput struct {
 	Deleted       bool     `json:"deleted,omitempty" jsonschema:"When true, list deleted records where the endpoint supports it; useful when a recoverable delete needs to be inspected or undone."`
 }
 
+type tripListInput struct {
+	listInput
+	SummaryOnly bool `json:"summary_only,omitempty" jsonschema:"Use true to browse trip IDs, names, timezones, has_dates and dates without owner or guest details. Omits dates when has_dates is false. Incompatible with fields, fields_exclude and deleted=true."`
+}
+
 type tripUpdateInput struct {
 	ID   string         `json:"id" jsonschema:"Tripsy trip id."`
 	Data map[string]any `json:"data" jsonschema:"Object of trip fields to update."`
@@ -214,6 +234,8 @@ func (s *service) status(ctx context.Context, req *mcp.CallToolRequest, in statu
 		data["credentials_path"] = s.store.CredentialsPath()
 	}
 	if strings.TrimSpace(client.Token) != "" {
+		ctx, cancel := readContext(ctx)
+		defer cancel()
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
 			data["api_check"] = "failed"
@@ -440,31 +462,68 @@ func (s *service) categoryDelete(ctx context.Context, req *mcp.CallToolRequest, 
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/categories/"+apiPathSegment(in.ID), nil, nil, "Category deleted"))
 }
 
-func (s *service) tripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
+func (s *service) tripsIndex(ctx context.Context, req *mcp.CallToolRequest, in tripIndexInput) (*mcp.CallToolResult, any, error) {
+	result, err := s.doAllPages(ctx, req, http.MethodGet, "/v2/trips/", api.TripIndexQuery(in.IncludeDates), nil, "Trip IDs and names, including followed trips")
+	if err != nil {
+		return nil, nil, err
+	}
+	index, err := api.TripIndex(result["data"], in.IncludeDates)
+	if err != nil {
+		return nil, nil, err
+	}
+	result["data"] = index
+	return toolOutput(result, nil)
+}
+
+func (s *service) tripsList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput) (*mcp.CallToolResult, any, error) {
 	return s.filteredTripsList(ctx, req, in, true, "Trips. "+tripTravellingAndDateHint)
 }
 
-func (s *service) tripsFollowingList(ctx context.Context, req *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
+func (s *service) tripsFollowingList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput) (*mcp.CallToolResult, any, error) {
 	return s.filteredTripsList(ctx, req, in, false, "Following trips. "+tripFollowingAndDateHint)
 }
 
-func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput, travelling bool, summary string) (*mcp.CallToolResult, any, error) {
+func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolRequest, in tripListInput, travelling bool, summary string) (*mcp.CallToolResult, any, error) {
+	if in.SummaryOnly {
+		if in.Deleted || len(in.Fields) > 0 || len(in.FieldsExclude) > 0 {
+			return nil, nil, clientError("summary_only cannot be combined with deleted=true, fields or fields_exclude")
+		}
+		// TripListQuery adds the owner, guests and authoritative date fields.
+		in.Fields = []string{"id", "name", "timezone"}
+	}
 	if in.Deleted {
-		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in), nil, "All deleted trip IDs, regardless of travel status"))
+		return toolOutput(s.doAllPages(ctx, req, "GET", "/v2/trips/", tripListQuery(in.listInput), nil, "All deleted trip IDs, regardless of travel status"))
 	}
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
 	}
+	ctx, cancel := readContext(ctx)
+	defer cancel()
 	currentUserID, err := currentAccountID(ctx, req, client)
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := client.RequestAllPages(ctx, "GET", "/v2/trips/", tripListQuery(in), nil)
+	resp, err := client.RequestAllPages(ctx, "GET", "/v2/trips/", tripListQuery(in.listInput), nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	if in.SummaryOnly {
+		if err := validateTripMemberships(resp.Data, currentUserID); err != nil {
+			return nil, nil, err
+		}
+	}
 	api.FilterTripList(resp.Data, currentUserID, travelling)
+	if in.SummaryOnly {
+		resp.Data, err = tripSummaries(resp.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		summary = "Travelling trip summaries"
+		if !travelling {
+			summary = "Following trip summaries"
+		}
+	}
 	return toolOutput(envelope(resp, summary), nil)
 }
 
@@ -551,7 +610,9 @@ func tripCreatePayload(in tripCreateInput) map[string]any {
 	setString(payload, "ends_at", in.EndsAt)
 	setString(payload, "cover_image_url", in.CoverImageURL)
 	setBool(payload, "has_dates", in.HasDates)
-	setInt(payload, "number_of_days", in.NumberOfDays)
+	if in.NumberOfDays != nil {
+		payload["number_of_days"] = int(*in.NumberOfDays)
+	}
 	setBool(payload, "hidden", in.Hidden)
 	return payload
 }
@@ -687,19 +748,13 @@ func setBool(payload map[string]any, key string, value *bool) {
 	}
 }
 
-func setInt(payload map[string]any, key string, value *int) {
-	if value != nil {
-		payload[key] = *value
-	}
-}
-
 func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 	pluralTitle := firstNonEmpty(spec.PluralTitle, spec.Title+"s")
 	filterText := ""
 	if spec.FilterHint != "" {
 		filterText = " " + spec.FilterHint
 	}
-	addTool(server, toolName("tripsy", spec.Prefix, "list"), "List "+pluralTitle, spec.Description+" Supports common list filters."+filterText, readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in subresourceListInput) (*mcp.CallToolResult, any, error) {
+	list := func(ctx context.Context, req *mcp.CallToolRequest, in subresourceListInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
 			return nil, nil, errTripIDRequired
 		}
@@ -717,7 +772,19 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 			}
 		}
 		return toolOutput(s.doAllPages(ctx, req, "GET", spec.formatReadListPath(apiPathSegment(in.TripID)), spec.readResponseQuery(query), nil, pluralTitle))
-	})
+	}
+	name := toolName("tripsy", spec.Prefix, "list")
+	description := spec.Description + " Supports common list filters." + filterText
+	if spec.Prefix == "activities" {
+		addTool(server, name, "List "+pluralTitle, description, readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in activityListInput) (*mcp.CallToolResult, any, error) {
+			if in.StartsOn == "" {
+				return list(ctx, req, in.subresourceListInput)
+			}
+			return s.activitiesStartingOn(ctx, req, spec, in)
+		})
+	} else {
+		addTool(server, name, "List "+pluralTitle, description, readOnly(), list)
+	}
 	addTool(server, toolName("tripsy", spec.Prefix, "show"), "Show "+spec.Title, "Fetch one Tripsy "+strings.ToLower(spec.Title)+" by id.", readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceIDInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
 			return nil, nil, errTripIDRequired

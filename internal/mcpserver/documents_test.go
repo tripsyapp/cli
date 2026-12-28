@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tripsyapp/cli/v2/internal/api"
 	"github.com/tripsyapp/cli/v2/internal/config"
 )
@@ -173,6 +174,83 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 	}
 }
 
+func TestDocumentAttachConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		confirmed bool
+	}{
+		{"created", 201, `{"id":56,"description":null,"title":"ticket.pdf"}`, true},
+		{"quoted", 200, `{"id":"56"}`, true},
+		{"padded", 201, `{"id":"00056","success":true,"error":null,"errors":null,"detail":null}`, true},
+		{"empty", 204, "", false},
+		{"null", 200, "null", false},
+		{"null id", 201, `{"id":null}`, false},
+		{"invalid id", 200, `{"id":false}`, false},
+		{"zero", 201, `{"id":0}`, false},
+		{"negative", 201, `{"id":-56}`, false},
+		{"fractional", 201, `{"id":56.1}`, false},
+		{"nondecimal", 201, `{"id":"abc"}`, false},
+		{"overflow", 201, `{"id":"18446744073709551616"}`, false},
+		{"error", 200, `{"id":56,"error":"` + privateDetail + `"}`, false},
+		{"errors", 200, `{"id":56,"errors":["` + privateDetail + `"]}`, false},
+		{"failed", 200, `{"id":56,"success":false,"message":"` + privateDetail + `"}`, false},
+		{"missing id", 200, `{"detail":"` + privateDetail + `"}`, false},
+		{"error with id", 200, `{"id":56,"detail":"` + privateDetail + `"}`, false},
+		{"plain text", 200, privateDetail, false},
+		{"truncated", 200, `{"id":56,"title":"` + privateDetail + `"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := api.NewClient("https://api.test", "test-token")
+			client.HTTPClient = &http.Client{Transport: documentRoundTripper(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				status, body := tc.status, tc.body
+				switch r.URL.Path {
+				case "/v1/storage/uploads":
+					status, body = 200, `{"upload_url":"https://private-docs.s3.amazonaws.com/documents/private/a.pdf?X-Amz-Signature=test","bucket":"private-docs","visibility":"private","method":"PUT","object_key":"documents/private/a.pdf","upload_token":"receipt","headers":{"Content-Type":"application/pdf","Content-Length":"6"}}`
+				case "/documents/private/a.pdf":
+					status, body = 200, ""
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			session, cleanup := connectInMemory(t, NewWithClientOptions(client, config.NewStore(t.TempDir()), Options{DisableRawRequest: true}))
+			defer cleanup()
+
+			direct := callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "url": "https://example.com/ticket"})
+			inline := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "12", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
+			want := []string{"POST /v1/trip/12/documents", "POST /v1/storage/uploads", "PUT /documents/private/a.pdf", "POST /v1/trip/12/documents"}
+			if !reflect.DeepEqual(calls, want) {
+				t.Errorf("unexpected requests %v", calls)
+			}
+			for _, res := range []*mcp.CallToolResult{direct, inline} {
+				assertNoInternalDetails(t, res)
+				if res.IsError == tc.confirmed {
+					t.Error("incorrect attachment confirmation")
+				}
+				if tc.confirmed && (structuredMap(t, res)["summary"] != "Document attached" || !strings.Contains(toolText(res), "56")) {
+					t.Error("missing confirmed document")
+				}
+			}
+			if tc.confirmed {
+				return
+			}
+			if direct.StructuredContent != nil || !inline.IsError {
+				t.Fatal("unverified document returned as a success")
+			}
+			if text := toolText(direct); text != "Tripsy request failed" && !strings.Contains(text, "Check the destination") {
+				t.Error("unexpected attachment error")
+			}
+			data := structuredMap(t, inline)["data"].(map[string]any)
+			args := data["retry_arguments"].(map[string]any)
+			if data["uploaded"] != true || args["upload_token"] != "receipt" || args["url"] != "documents/private/a.pdf" || !strings.Contains(toolText(inline), "only if you confirm it is missing") {
+				t.Error("lost attachment recovery details")
+			}
+		})
+	}
+}
+
 func TestDocumentInvalidUploadsNeverReachAPI(t *testing.T) {
 	calls := 0
 	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(403) }))
@@ -238,7 +316,7 @@ func (f documentRoundTripper) RoundTrip(r *http.Request) (*http.Response, error)
 
 func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess(t *testing.T) {
 	for _, objectKey := range []string{"documents/private/a.pdf", "custom/private/a.pdf"} {
-		for _, statuses := range [][2]int{{200, 200}, {403, 200}, {200, 403}} {
+		for _, statuses := range [][2]int{{200, 200}, {403, 200}, {200, 403}, {200, 503}, {200, 0}} {
 			uploadStatus, attachStatus := statuses[0], statuses[1]
 			t.Run(fmt.Sprint(statuses)+"/"+objectKey, func(t *testing.T) {
 				calls := []string{}
@@ -267,6 +345,10 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 							if payload["upload_token"] != "receipt" || payload["url"] != objectKey || payload["title"] != "ticket.pdf" {
 								t.Errorf("bad finalization %v", payload)
 							}
+							if attachStatus == 0 {
+								// The API could save the attachment before the reply is lost.
+								return nil, fmt.Errorf("lost response: %s", privateDetail)
+							}
 							code, body = attachStatus, `{"id":56}`
 							if code != 200 {
 								body = privateDetail
@@ -289,9 +371,14 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 					t.Fatalf("unexpected upload error: %s", toolText(res))
 				}
 				if uploadStatus == 200 && attachStatus != 200 {
+					if strings.Contains(toolText(res), "No file bytes were uploaded") {
+						t.Error("attachment failure incorrectly reported as preparation failure")
+					}
 					assertNoInternalDetails(t, res)
 					var envelope struct {
-						Data struct {
+						Summary string `json:"summary"`
+						Data    struct {
+							Guidance       string              `json:"guidance"`
 							Uploaded       bool                `json:"uploaded"`
 							RetryTool      string              `json:"retry_tool"`
 							RetryArguments documentAttachInput `json:"retry_arguments"`
@@ -301,6 +388,17 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 						t.Fatal(err)
 					}
 					recovery := envelope.Data
+					if envelope.Summary != "File uploaded. Attachment unconfirmed." ||
+						!strings.Contains(recovery.Guidance, "Check the destination") ||
+						!strings.Contains(recovery.Guidance, "retry_arguments.url") ||
+						!strings.Contains(recovery.Guidance, "only if you confirm it is missing") ||
+						!strings.Contains(recovery.Guidance, "Do not upload the bytes again") {
+						t.Error("missing guidance to check before retrying attachment")
+					}
+					structured := structuredMap(t, res)
+					if structured["summary"] != envelope.Summary || structured["data"].(map[string]any)["guidance"] != recovery.Guidance {
+						t.Error("text and structured recovery instructions differ")
+					}
 					if !recovery.Uploaded || recovery.RetryTool != "tripsy_documents_attach" || recovery.RetryArguments.UploadToken != "receipt" || recovery.RetryArguments.URL != objectKey || recovery.RetryArguments.TripID != "12" || recovery.RetryArguments.FileType != "application/pdf" {
 						t.Fatalf("missing recovery details: %+v", recovery)
 					}
@@ -337,5 +435,133 @@ func TestDocumentUploadRejectsUntrustedDestinationsAndHeaders(t *testing.T) {
 	}
 	if called {
 		t.Fatal("unsafe upload reached transport")
+	}
+}
+
+func TestInlineDocumentPreparationFailure(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
+	for name, body := range map[string]string{
+		"unexpected shape": `["` + privateDetail + `"]`,
+		"missing receipt":  `{"object_key":"` + privateDetail + `"}`,
+		"invalid headers":  `{"object_key":"key","method":"PUT","visibility":"private","upload_token":"` + privateDetail + `","headers":{"x":42}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.URL.Path != "/v1/storage/uploads" {
+					t.Error("request after invalid preparation")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, body)
+			})
+			res := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "1", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || toolText(res) != "Document preparation failed. No file bytes were uploaded." {
+				t.Error("missing preparation guidance")
+			}
+		})
+	}
+}
+
+func TestDocumentSummaries(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	tools, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := findTool(tools.Tools, "tripsy_documents_list")
+	if list == nil || !list.Annotations.ReadOnlyHint || !strings.Contains(toolSchemaString(t, list), "summary_only") {
+		t.Fatal("document list missing summary option")
+	}
+	setHandler(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/trip/12/documents" || r.URL.Query().Has("summary_only") || r.Header.Get("Authorization") != "Token test-token" {
+			t.Error("invalid API request")
+		}
+		if r.URL.Query().Get("page") == "2" {
+			io.WriteString(w, `{"results":[{"id":"58","title":{"temp_read_url":"private-upstream-detail"},"file_type":["private-upstream-detail"],"hostings":[]}]}`)
+			return
+		}
+		io.WriteString(w, `{"count":99,"next":"/v2/trip/12/documents?page=2","extra":"private-upstream-detail","results":[{
+            "id":9007199254740993,"title":"Rail ticket","file_type":"application/pdf",
+            "temp_read_url":"private-upstream-detail","owner":{"id":42},
+            "activities":[{"id":13,"notes":"private-upstream-detail"},{"id":"14"}],
+            "hostings":[{"id":"15"}],"transportations":[{"id":9007199254740995}]}]}`)
+	})
+	input := map[string]any{"trip_id": "12", "summary_only": true}
+	res := callTool(t, session, "tripsy_documents_list", input)
+	assertNoInternalDetails(t, res)
+	if res.IsError {
+		t.Fatal(toolText(res))
+	}
+	var want map[string]any
+	decoder := json.NewDecoder(strings.NewReader(`{"count":2,"results":[
+        {"id":"9007199254740993","title":"Rail ticket","file_type":"application/pdf",
+        "activity_ids":["13","14"],"hosting_ids":["15"],"transportation_ids":["9007199254740995"]},
+        {"id":"58"}]}`))
+	decoder.UseNumber()
+	if err := decoder.Decode(&want); err != nil {
+		t.Fatal(err)
+	}
+	if got := structuredMap(t, res)["data"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected summary %#v", got)
+	}
+	input["summary_only"] = false
+	full := callTool(t, session, "tripsy_documents_list", input)
+	if full.IsError || !strings.Contains(toolText(full), "temp_read_url") {
+		t.Fatal("missing full list")
+	}
+}
+
+func TestDocumentSummaryScope(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for _, parent := range []string{"activity", "hosting", "transportation"} {
+		setHandler(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v2/trip/12/"+parent+"/34/documents" {
+				t.Error("incorrect scope")
+			}
+			io.WriteString(w, `{"results":[{"id":56,"url":"private-upstream-detail","description":"private-upstream-detail"}]}`)
+		})
+		res := callTool(t, session, "tripsy_documents_list", map[string]any{"trip_id": "12", "parent_type": parent, "parent_id": "34", "summary_only": true})
+		assertNoInternalDetails(t, res)
+		if res.IsError {
+			t.Fatal(toolText(res))
+		}
+		rows := structuredMap(t, res)["data"].(map[string]any)["results"]
+		if !reflect.DeepEqual(rows, []any{map[string]any{"id": "56", parent + "_ids": []any{"34"}}}) {
+			t.Fatal("missing explicit child scope")
+		}
+	}
+}
+
+func TestDocumentSummaryErrors(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for name, body := range map[string]string{
+		"missing results":  `{"temp_read_url":"private-upstream-detail"}`,
+		"object ID":        `{"results":[{"id":{"value":"private-upstream-detail"}}]}`,
+		"invalid ID":       `{"results":[{"id":"private-upstream-detail"}]}`,
+		"broken relations": `{"results":[{"id":1,"activities":"private-upstream-detail"}]}`,
+		"broken parent":    `{"results":[{"id":1,"activities":[{"id":"private-upstream-detail"}]}]}`,
+		"forbidden":        privateDetail,
+		"dropped":          `{"results":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "2" {
+					io.WriteString(w, `{"results":[{"id":42,"title":"private-upstream-detail"}],"next":"/v2/trip/12/documents?page=2"}`)
+					return
+				}
+				if name == "forbidden" {
+					w.WriteHeader(http.StatusForbidden)
+				}
+				if name == "dropped" {
+					w.Header().Set("Content-Length", "512")
+				}
+				io.WriteString(w, body)
+			})
+			res := callTool(t, session, "tripsy_documents_list", map[string]any{"trip_id": "12", "summary_only": true})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || res.StructuredContent != nil {
+				t.Error("expected failure without partial results")
+			}
+		})
 	}
 }

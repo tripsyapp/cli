@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tripsyapp/cli/v2/internal/api"
 )
 
@@ -129,5 +130,31 @@ func TestTransportationToolsAcceptSupportedTypesAndPartialUpdates(t *testing.T) 
 	res = callTool(t, session, "tripsy_transportations_update", map[string]any{"trip_id": "42", "id": "7", "data": map[string]any{"notes": "Keep existing type"}})
 	if res.IsError || calls.Load() != 6 {
 		t.Fatalf("partial update: calls=%d result=%s", calls.Load(), toolText(res))
+	}
+}
+
+func TestTransportationDataErrorGuidance(t *testing.T) {
+	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("invalid transportation type reached the API")
+	}))
+	defer cleanup()
+	for _, test := range []struct {
+		value any
+		want  string
+	}{
+		{42, "transportation_type must be a string"},
+		{map[string]any{"name": privateDetail}, "transportation_type must be a string"},
+		{privateDetail, api.TransportationTypeGuidance},
+	} {
+		data := map[string]any{"transportation_type": test.value}
+		for _, res := range []*mcp.CallToolResult{
+			callTool(t, session, "tripsy_transportations_create", map[string]any{"trip_id": "1", "data": data}),
+			callTool(t, session, "tripsy_raw_request", map[string]any{"method": "POST", "path": "/v1/trip/1/transportations", "data": data}),
+		} {
+			assertNoInternalDetails(t, res)
+			if !res.IsError || !strings.Contains(toolText(res), test.want) || !strings.Contains(toolText(res), "airplane") {
+				t.Error("missing field type or supported values")
+			}
+		}
 	}
 }

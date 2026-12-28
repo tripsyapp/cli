@@ -42,6 +42,7 @@ type service struct {
 	client            *api.Client
 	store             *config.Store
 	disableRawRequest bool
+	emailMetadataOnly bool
 }
 
 const (
@@ -87,13 +88,23 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 	if store == nil {
 		store = config.NewStore("")
 	}
-	s := &service{client: client, store: store, disableRawRequest: opts.DisableRawRequest}
+	toolClient := *client
+	toolClient.RequireJSON = true
+	s := &service{client: &toolClient, store: store, disableRawRequest: opts.DisableRawRequest}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:       serverName,
 		Title:      serverTitle,
 		Version:    opts.Version,
 		WebsiteURL: "https://tripsy.app",
 	}, &mcp.ServerOptions{
+		// Only the fixed tool definitions can be reused. Keep the hint private
+		// and short-lived because deployments can change the available tools.
+		SetCacheable: func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
+			if list, ok := req.(*mcp.ListToolsRequest); ok && list.ProtocolVersion() == "2026-07-28" {
+				c.TTLMs = 60_000
+				c.CacheScope = "private"
+			}
+		},
 		Capabilities: &mcp.ServerCapabilities{
 			Logging: &mcp.LoggingCapabilities{},
 			// Tools are fixed at startup. The SDK otherwise advertises listChanged,
@@ -101,6 +112,10 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 			Tools: &mcp.ToolCapabilities{ListChanged: false},
 		},
 	})
+	if opts.RequestTokenOnly {
+		// HTTP servers share their static tool definitions across connections.
+		server.AddReceivingMiddleware(cacheDiscoverySchemas)
+	}
 	server.AddReceivingMiddleware(sanitizeInternalErrors)
 	s.register(server)
 	return server
@@ -139,6 +154,7 @@ func (s *service) register(server *mcp.Server) {
 	addTool(server, toolName("tripsy", "categories", "update"), "Update Custom Category", "Update a custom activity category owned by the authenticated user by id.", idempotentWrite(), s.categoryUpdate)
 	addTool(server, toolName("tripsy", "categories", "delete"), "Delete Custom Category", "Soft-delete a custom activity category owned by the authenticated user by id.", destructive(), s.categoryDelete)
 
+	addTool(server, toolName("tripsy", "trips", "index"), "Find Trip IDs", "Return IDs and names of all accessible active trips, including followed trips. Set include_dates=true for dates and timezone. For travel status use tripsy_trips_list or tripsy_trips_following_list.", readOnly(), s.tripsIndex)
 	addTool(server, toolName("tripsy", "trips", "list"), "List Trips", "List Tripsy trips where the authenticated user is travelling, including owned trips and shared trips with current-user is_travelling permission. has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if present. Supports fields, excluded fields, deleted records, and updated-since filtering.", readOnly(), s.tripsList)
 	addTool(server, toolName("tripsy", "trips", "following", "list"), "List Following Trips", "List Tripsy trips the authenticated user follows but is not travelling on, based on current-user is_travelling permission. has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if present. Supports fields, excluded fields, deleted records, and updated-since filtering.", readOnly(), s.tripsFollowingList)
 	addTool(server, toolName("tripsy", "trips", "show"), "Show Trip", "Fetch one Tripsy trip by id. A returned trip may be owned by another user and shared through collaboration; inspect owner/collaborators when ownership matters. has_dates is authoritative: when has_dates is false, ignore starts_at and ends_at even if present.", readOnly(), s.tripShow)
@@ -305,6 +321,12 @@ func (s *service) request(ctx context.Context, req *mcp.CallToolRequest, method,
 	if err := requireToken(client); err != nil {
 		return nil, err
 	}
+	// Raw requests can target routes outside the typed read-only tools.
+	if method == http.MethodGet && req != nil && req.Params != nil && req.Params.Name != "tripsy_raw_request" {
+		var cancel context.CancelFunc
+		ctx, cancel = readContext(ctx)
+		defer cancel()
+	}
 	return client.Request(ctx, method, path, query, body)
 }
 
@@ -319,10 +341,47 @@ func (s *service) do(ctx context.Context, req *mcp.CallToolRequest, method, path
 	return envelope(resp, summary), nil
 }
 
+type statelessRequestKey struct{}
+
+// CancelReadsOnDisconnect is for stateless HTTP only. The SDK detaches tool
+// contexts from the POST. Its global PropagateRequestCancellation option
+// covers only the newer protocol and would interrupt writes. Preserve the
+// signal here so typed reads can opt in on both protocol versions.
+func CancelReadsOnDisconnect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), statelessRequestKey{}, r.Context())
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func readContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	request, ok := ctx.Value(statelessRequestKey{}).(context.Context)
+	if !ok {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(request, cancel)
+	if request.Err() != nil {
+		cancel()
+	}
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *service) doAllPages(ctx context.Context, req *mcp.CallToolRequest, method, path string, query url.Values, body any, summary string) (map[string]any, error) {
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
 		return nil, err
+	}
+	if method == http.MethodGet {
+		var cancel context.CancelFunc
+		ctx, cancel = readContext(ctx)
+		defer cancel()
+	}
+	if s.emailMetadataOnly {
+		client = client.WithBookingEmailMetadataOnly()
 	}
 	resp, err := client.RequestAllPages(ctx, method, path, query, body)
 	if err != nil {
@@ -339,11 +398,11 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 		return nil
 	}
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil || req.Extra.TokenInfo.Extra == nil {
-		return s.client
+		return s.client.WithoutErrorBody()
 	}
 	token, _ := req.Extra.TokenInfo.Extra[tokenInfoTripsyTokenKey].(string)
 	if strings.TrimSpace(token) == "" {
-		return s.client
+		return s.client.WithoutErrorBody()
 	}
 	authScheme, _ := req.Extra.TokenInfo.Extra[tokenInfoAuthSchemeKey].(string)
 	baseURL := ""
@@ -353,9 +412,10 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 		httpClient = s.client.HTTPClient
 	}
 	client := api.NewClient(baseURL, token)
+	client.RequireJSON = true
 	client.AuthScheme = firstNonEmpty(authScheme, "Token")
 	client.HTTPClient = httpClient
-	return client
+	return client.WithoutErrorBody()
 }
 
 func requireToken(client *api.Client) error {
@@ -379,7 +439,7 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 		if token == "" {
 			return nil, fmt.Errorf("%w: empty Tripsy token", auth.ErrInvalidToken)
 		}
-		client := api.NewClient(baseURL, token)
+		client := api.NewClient(baseURL, token).WithoutErrorBody()
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
 			var apiErr *api.Error
@@ -409,7 +469,7 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 		if token == "" {
 			return nil, fmt.Errorf("%w: empty OAuth access token", auth.ErrInvalidToken)
 		}
-		client := api.NewClient("", token)
+		client := api.NewClient("", token).WithoutErrorBody()
 		client.AuthScheme = "Bearer"
 		resp, err := client.Request(ctx, "GET", userinfoEndpoint, nil, nil)
 		if err != nil {

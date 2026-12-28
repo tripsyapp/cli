@@ -33,6 +33,7 @@ var submissionAnnotationCases = []struct {
 	{"tripsy_trips_update", false, true, false},
 	{"tripsy_documents_get", true, false, false},
 	{"tripsy_documents_upload_prepare", false, false, false},
+	{"tripsy_trips_index", true, false, false},
 	{"tripsy_trips_list", true, false, false},
 	{"tripsy_trips_delete", false, true, false},
 	{"tripsy_raw_request", false, true, false},

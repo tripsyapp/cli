@@ -895,6 +895,7 @@ func TestToolsRequireTokenBeforeCallingAPI(t *testing.T) {
 	}))
 	defer cleanup()
 	for name, args := range map[string]map[string]any{
+		"tripsy_trips_index":           {},
 		"tripsy_trips_list":            {},
 		"tripsy_guests_favorites_list": {},
 		"tripsy_inbox_list":            {},

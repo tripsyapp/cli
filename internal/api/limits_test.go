@@ -1,8 +1,10 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +26,25 @@ func TestAPIRedirectOrigin(t *testing.T) {
 		req := &http.Request{URL: &url.URL{Scheme: "https", Host: host, Path: "/next"}}
 		if err := checkRedirect(req, []*http.Request{origin}); (err == nil) != (host == "api.test") {
 			t.Error(host, err)
+		}
+	}
+}
+
+func TestDiscardErrorBodyRespectsLimit(t *testing.T) {
+	for _, limit := range []int64{16, maxListBytes} {
+		client := NewClient("https://api.test", "test").WithoutErrorBody()
+		body := strings.NewReader(strings.Repeat("x", 2<<20))
+		client.HTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(body)}, nil
+		})
+		remaining := limit
+		resp, err := client.request(t.Context(), http.MethodGet, "/", nil, nil, &remaining)
+		apiErr, ok := err.(*Error)
+		if !ok || apiErr.StatusCode != http.StatusServiceUnavailable || resp != nil || remaining != limit {
+			t.Errorf("unexpected oversized error with limit %d", limit)
+		}
+		if read := body.Size() - int64(body.Len()); read != min(limit, 1<<20)+1 {
+			t.Errorf("read %d bytes with limit %d", read, limit)
 		}
 	}
 }

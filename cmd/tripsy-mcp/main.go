@@ -160,6 +160,17 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 }
 
 func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts *auth.RequireBearerTokenOptions) http.Handler {
+	// Verification can finish successfully just as the caller disconnects.
+	// Skip the SDK's body reads in that case. Leave live waiters on the
+	// same verification and operations already in progress alone.
+	authorized := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Err() != nil {
+			w.WriteHeader(http.StatusRequestTimeout)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+
 	// The SDK writes verifier errors verbatim into HTTP responses. Preserve
 	// its challenge and status handling without forwarding provider details.
 	protected := auth.RequireBearerToken(func(ctx context.Context, token string, req *http.Request) (*auth.TokenInfo, error) {
@@ -174,7 +185,7 @@ func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts 
 		default:
 			return nil, errors.New("token verification failed")
 		}
-	}, opts)(next)
+	}, opts)(authorized)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" {
 			// Clients may probe for an SSE stream after anonymous initialization.
@@ -212,7 +223,7 @@ func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts 
 }
 
 func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger *slog.Logger) http.Handler {
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:      stateless,
@@ -222,6 +233,9 @@ func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger 
 		// Leave room for an 8 MiB inline document after base64 encoding and JSON framing.
 		MaxRequestBodyBytes: 16 << 20,
 	})
+	if stateless {
+		handler = mcpserver.CancelReadsOnDisconnect(handler)
+	}
 	return http.NewCrossOriginProtection().Handler(limitLargePosts(handler, 4))
 }
 

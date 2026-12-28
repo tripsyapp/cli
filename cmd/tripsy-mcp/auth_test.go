@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,6 +76,26 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				}
 				if findTool(tools.Tools, "tripsy_trips_create") == nil || findTool(tools.Tools, "tripsy_raw_request") != nil {
 					t.Fatal("unexpected public tool catalog")
+				}
+				if session.InitializeResult().ProtocolVersion != tt.version {
+					t.Fatalf("negotiated %q, want %q", session.InitializeResult().ProtocolVersion, tt.version)
+				}
+				wantPosts := int64(1)
+				if tt.version == "2026-07-28" {
+					if tools.TTLMs != 60_000 || tools.CacheScope != "private" {
+						t.Fatalf("unexpected tool catalog caching hints: %+v", tools.Cacheable)
+					}
+					wantPosts = 0
+				} else if tools.TTLMs != 0 {
+					t.Fatalf("unexpected legacy TTL %d", tools.TTLMs)
+				}
+				before := transport.posts.Load()
+				repeated, err := session.ListTools(testContext(t), nil)
+				if err != nil || len(repeated.Tools) != len(tools.Tools) {
+					t.Fatalf("repeat ListTools failed or returned another catalog: %v", err)
+				}
+				if got := transport.posts.Load() - before; got != wantPosts {
+					t.Fatalf("repeat ListTools made %d POSTs, want %d", got, wantPosts)
 				}
 				if tt.version == "2025-11-25" {
 					if err := session.Ping(testContext(t), nil); err != nil {
@@ -307,7 +328,7 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 
 func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httptest.Server {
 	t.Helper()
-	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
+	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true, RequestTokenOnly: true})
 	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
@@ -339,10 +360,14 @@ func sendDiscoveryTestRequest(t *testing.T, ctx context.Context, endpoint, metho
 }
 
 type switchableBearerTransport struct {
+	posts atomic.Int64
 	token atomic.Value
 }
 
 func (transport *switchableBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost {
+		transport.posts.Add(1)
+	}
 	req = req.Clone(req.Context())
 	if token, ok := transport.token.Load().(string); ok && token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -391,5 +416,84 @@ func TestMCPAuthenticationErrorDisclosure(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Cancel the HTTP context while the upstream operation is in progress.
+// Typed reads can stop. Writes and raw requests keep their existing lifetimes.
+func TestStatelessDisconnect(t *testing.T) {
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		for _, tc := range []struct {
+			name, args, method string
+			cancelRead         bool
+		}{
+			{"tripsy_activities_list", `{"trip_id":"42"}`, "GET", true},
+			{"tripsy_trips_list", `{}`, "GET", true},
+			{"tripsy_status", `{"verbose":true}`, "GET", true},
+			{"tripsy_emails_show", `{"id":"7","trip_id":"42"}`, "GET", true},
+			{"tripsy_me_update", `{"data":{"name":"Example"}}`, "PATCH", false},
+			{"tripsy_raw_request", `{"method":"GET","path":"/v1/trips/42"}`, "GET", false},
+		} {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				ctx, disconnect := context.WithCancel(testContext(t))
+				defer disconnect()
+				completed := make(chan bool, 1)
+				var profileCalls atomic.Int32
+				apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					// Status checks the profile again after token verification.
+					if r.Method == http.MethodGet && r.URL.Path == "/v1/me" && (tc.name != "tripsy_status" || profileCalls.Add(1) == 1) {
+						io.WriteString(w, `{"id":42}`)
+						return
+					}
+					if tc.method != r.Method {
+						t.Errorf("unexpected upstream method %q", r.Method)
+					}
+					_, _ = io.Copy(io.Discard, r.Body)
+					if tc.name == "tripsy_emails_show" {
+						// Cancel while the API response body is streaming.
+						io.WriteString(w, `{"id":7,"attachments":[`)
+						w.(http.Flusher).Flush()
+					}
+					disconnect()
+					wait := 2 * time.Second
+					if !tc.cancelRead {
+						wait = 50 * time.Millisecond
+					}
+					select {
+					case <-r.Context().Done():
+						completed <- tc.cancelRead
+					case <-time.After(wait):
+						_, _ = io.WriteString(w, `{"id":42}`)
+						completed <- !tc.cancelRead
+					}
+				}))
+				defer apiServer.Close()
+				server := mcpserver.NewWithClientOptions(api.NewClient(apiServer.URL, ""), config.NewStore(t.TempDir()), mcpserver.Options{})
+				handler := newMCPHTTPHandler(server, true, false, nil)
+				hosted := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiServer.URL), nil)
+				meta := ""
+				if version == "2026-07-28" {
+					meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}},`
+				}
+				body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{%s"name":%q,"arguments":%s}}`, meta, tc.name, tc.args)
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer example")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Mcp-Protocol-Version", version)
+				req.Header.Set("Mcp-Method", "tools/call")
+				req.Header.Set("Mcp-Name", tc.name)
+				reply := httptest.NewRecorder()
+				hosted.ServeHTTP(reply, req)
+				select {
+				case ok := <-completed:
+					if !ok {
+						t.Fatalf("unexpected upstream cancellation behavior for %s", tc.name)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("no upstream request for %s, got %d: %s", tc.name, reply.Code, reply.Body)
+				}
+			})
+		}
 	}
 }
