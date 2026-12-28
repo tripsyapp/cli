@@ -439,6 +439,8 @@ https://mcp.tripsy.app/mcp -> http://127.0.0.1:8787/mcp
 
 HTTP MCP allows `initialize`, `notifications/initialized`, `ping`, and `tools/list` without a token, so clients can discover the server and its tools before signing in. Anonymous SSE stream probes (`GET`) receive `405 Method Not Allowed`; discovery uses `POST`. All tool calls (`tools/call`) and other requests require `Authorization: Bearer <token>`. If an authorization header is supplied, it must be valid even for discovery. When hosted OAuth is configured, the server first validates OAuth access tokens through the issuer's userinfo endpoint, then falls back to validating Tripsy API tokens against `/v1/me`. It uses the validated token only for that downstream Tripsy API request, so each remote client acts as its own Tripsy user.
 
+Overlapping requests with the same token share one verification. After that check finishes, the next request verifies the token again, so the MCP server can detect revocation as soon as the upstream service reports it. This adds a verification round trip to sequential requests, or two when hosted OAuth falls back to a Tripsy API token. If verification is unavailable, the request fails.
+
 HTTP mode intentionally ignores `--token`, `TRIPSY_TOKEN`, keychain tokens, and legacy `credentials.json` tokens to avoid server-side credential fallback. For public hosted servers, keep `--disable-raw-request` enabled unless you intentionally want to expose the broader `tripsy_raw_request` tool.
 
 For OAuth-capable remote clients, configure the public MCP URL and Tripsy OAuth issuer:
