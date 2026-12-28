@@ -24,6 +24,8 @@ type Client struct {
 	HTTPClient        *http.Client
 	discardErrorBody  bool
 	emailMetadataOnly bool
+	// RequireJSON rejects nonempty successful replies that are not a single JSON value.
+	RequireJSON bool
 }
 
 type Response struct {
@@ -213,6 +215,13 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		return nil, ErrResponseSizeLimit
 	}
 	*remaining -= int64(len(raw))
+	if c.RequireJSON && resp.StatusCode < 400 {
+		data, err := parseJSONResponse(raw)
+		if err != nil {
+			return nil, err
+		}
+		return &Response{StatusCode: resp.StatusCode, Data: data}, nil
+	}
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
@@ -420,6 +429,21 @@ func addQuery(u *url.URL, query url.Values) {
 		}
 	}
 	u.RawQuery = values.Encode()
+}
+
+// An upstream service may return an HTML error page with HTTP 200. MCP
+// accepts an empty response or one complete JSON value regardless of headers.
+func parseJSONResponse(raw []byte) (any, error) {
+	if len(bytes.Trim(raw, " \r\n\t")) == 0 {
+		return nil, nil
+	}
+	var data any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil || len(bytes.Trim(raw[decoder.InputOffset():], " \r\n\t")) > 0 {
+		return nil, errors.New("invalid API response")
+	}
+	return data, nil
 }
 
 func parseBody(contentType string, raw []byte) any {
