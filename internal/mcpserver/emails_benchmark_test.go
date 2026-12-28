@@ -19,8 +19,16 @@ import (
 // Model a hosted list request with three confirmations, each with a 500 KiB
 // PDF. Both modes fetch the same full page. The two links are uncompressed.
 func BenchmarkBookingEmailList(b *testing.B) {
+	benchmarkBookingEmails(b, 3, []string{"full", "summary"})
+}
+
+func BenchmarkEightBookingEmailSummaries(b *testing.B) {
+	benchmarkBookingEmails(b, 8, []string{"summary"})
+}
+
+func benchmarkBookingEmails(b *testing.B, count int, modes []string) {
 	var emails []any
-	for i := range 3 {
+	for i := range count {
 		emails = append(emails, map[string]any{
 			"id": i + 1, "subject": fmt.Sprintf("Booking %d", i+1), "date": "2026-05-07T12:34:00Z",
 			"body_preview": "Booking confirmed", "content": strings.Repeat("<p>Booking confirmed</p>", 800),
@@ -34,10 +42,12 @@ func BenchmarkBookingEmailList(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	benchmarkEmailResponse(b, page, "tripsy_emails_list", "Booking 3", 6_250_000, map[string]string{
-		"full":    `{"trip_id":"42"}`,
-		"summary": `{"trip_id":"42","summary_only":true}`,
-	})
+	args := map[string]string{"full": `{"trip_id":"42"}`, "summary": `{"trip_id":"42","summary_only":true}`}
+	selected := map[string]string{}
+	for _, name := range modes {
+		selected[name] = args[name]
+	}
+	benchmarkEmailResponse(b, page, "tripsy_emails_list", fmt.Sprintf("Booking %d", count), 6_250_000, selected)
 }
 
 // One 1 MiB PDF and the original body over a 25 Mbit/s client link.

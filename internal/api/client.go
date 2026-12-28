@@ -18,11 +18,12 @@ import (
 const DefaultBaseURL = "https://api.tripsy.app"
 
 type Client struct {
-	BaseURL          string
-	Token            string
-	AuthScheme       string
-	HTTPClient       *http.Client
-	discardErrorBody bool
+	BaseURL           string
+	Token             string
+	AuthScheme        string
+	HTTPClient        *http.Client
+	discardErrorBody  bool
+	emailMetadataOnly bool
 }
 
 type Response struct {
@@ -171,6 +172,10 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		return nil, err
 	}
 	defer resp.Body.Close()
+
+	if c.emailMetadataOnly && resp.StatusCode < 400 {
+		return readBookingEmailPage(resp, remaining)
+	}
 
 	limit := *remaining
 	if resp.StatusCode >= 400 {
