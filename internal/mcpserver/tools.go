@@ -442,6 +442,19 @@ func (s *service) categoryDelete(ctx context.Context, req *mcp.CallToolRequest, 
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/categories/"+apiPathSegment(in.ID), nil, nil, "Category deleted"))
 }
 
+func (s *service) tripsIndex(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
+	result, err := s.doAllPages(ctx, req, http.MethodGet, "/v2/trips/", api.TripIndexQuery(), nil, "Trip IDs and names, including followed trips")
+	if err != nil {
+		return nil, nil, err
+	}
+	index, err := api.TripIndex(result["data"])
+	if err != nil {
+		return nil, nil, err
+	}
+	result["data"] = index
+	return toolOutput(result, nil)
+}
+
 func (s *service) tripsList(ctx context.Context, req *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
 	return s.filteredTripsList(ctx, req, in, true, "Trips. "+tripTravellingAndDateHint)
 }
