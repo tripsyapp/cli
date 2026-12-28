@@ -552,6 +552,10 @@ All tools explicitly expose `readOnlyHint`, `destructiveHint`, and `openWorldHin
 
 For ChatGPT plugin submission, deploy the updated server, select **Scan Tools** in the submission portal, verify the imported annotations, and provide justifications matching the tools' actual behavior. Server annotations determine the imported values; portal justifications do not override them. A notice that a tool update needs further review is a review status, and changing annotations does not guarantee approval. See the [official OpenAI remote MCP review requirements](https://developers.openai.com/plugins/deploy/app-review).
 
+For a compact schedule, call `tripsy_activities_list` with `{"trip_id":"42","starts_on":"2026-06-03"}`. This selects timed and all-day activities whose start falls on that calendar date in each activity’s own timezone. It excludes unscheduled activities and activities that started earlier. The result keeps IDs, names, activity types, all-day flags, original start and end timestamps, and timezones. Convert timestamps into the returned timezone for display.
+
+The server reads every page with just the schedule fields, then matches local dates. You can add `activity_type`. Omit other filters when using `starts_on`. If a scheduled activity has a missing or unusable timezone or start timestamp, the lookup fails. Omit `starts_on` to inspect the original records.
+
 Trip list results are split by current-user travelling status: `tripsy_trips_list` returns trips where the authenticated user is travelling, and `tripsy_trips_following_list` returns trips the user follows but is not travelling on. For date handling, `has_dates` is authoritative: when `has_dates` is `false`, ignore `starts_at` and `ends_at` even if those fields are present.
 
 ## Development

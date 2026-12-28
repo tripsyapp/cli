@@ -699,7 +699,7 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 	if spec.FilterHint != "" {
 		filterText = " " + spec.FilterHint
 	}
-	addTool(server, toolName("tripsy", spec.Prefix, "list"), "List "+pluralTitle, spec.Description+" Supports common list filters."+filterText, readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in subresourceListInput) (*mcp.CallToolResult, any, error) {
+	list := func(ctx context.Context, req *mcp.CallToolRequest, in subresourceListInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
 			return nil, nil, errTripIDRequired
 		}
@@ -717,7 +717,19 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 			}
 		}
 		return toolOutput(s.doAllPages(ctx, req, "GET", spec.formatReadListPath(apiPathSegment(in.TripID)), spec.readResponseQuery(query), nil, pluralTitle))
-	})
+	}
+	name := toolName("tripsy", spec.Prefix, "list")
+	description := spec.Description + " Supports common list filters." + filterText
+	if spec.Prefix == "activities" {
+		addTool(server, name, "List "+pluralTitle, description, readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in activityListInput) (*mcp.CallToolResult, any, error) {
+			if in.StartsOn == "" {
+				return list(ctx, req, in.subresourceListInput)
+			}
+			return s.activitiesStartingOn(ctx, req, spec, in)
+		})
+	} else {
+		addTool(server, name, "List "+pluralTitle, description, readOnly(), list)
+	}
 	addTool(server, toolName("tripsy", spec.Prefix, "show"), "Show "+spec.Title, "Fetch one Tripsy "+strings.ToLower(spec.Title)+" by id.", readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceIDInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
 			return nil, nil, errTripIDRequired
