@@ -71,8 +71,15 @@ func TestBookingEmailFullOutput(t *testing.T) {
 			if err := dec.Decode(&original); err != nil {
 				t.Fatal(err)
 			}
+			summary := "1 attached emails"
+			switch tc.name {
+			case "documents":
+				summary = "1 attached documents"
+			case "show":
+				summary = "Attached email"
+			}
 			var want bytes.Buffer
-			if err := output.Render(&want, tc.out, output.Result{Data: original, Summary: "1 attached emails"}); err != nil {
+			if err := output.Render(&want, tc.out, output.Result{Data: original, Summary: summary}); err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(got, want.Bytes()) {
