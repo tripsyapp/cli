@@ -151,6 +151,7 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 	}))
 	defer cleanup()
 	parent := map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "filename": "ticket.pdf", "content_type": "application/pdf"}
+	// JSON Schema accepts integral decimals and exponents. Decoding into int64 rejected both.
 	for _, length := range []json.Number{"1024", "1024.0", "1.024e3"} {
 		parent["content_length"] = length
 		res := callTool(t, session, "tripsy_documents_upload_prepare", parent)
