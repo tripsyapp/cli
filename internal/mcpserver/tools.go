@@ -24,6 +24,10 @@ const tripFollowingAndDateHint = "With deleted=true, return all deleted IDs rega
 
 type emptyInput struct{}
 
+type tripIndexInput struct {
+	IncludeDates bool `json:"include_dates,omitempty" jsonschema:"Include timezone and has_dates. Only dated trips include starts_at and ends_at, which may be null."`
+}
+
 type statusInput struct {
 	Verbose bool `json:"verbose,omitempty" jsonschema:"When true and authenticated, include the current Tripsy profile in the status response."`
 }
@@ -440,12 +444,12 @@ func (s *service) categoryDelete(ctx context.Context, req *mcp.CallToolRequest, 
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/categories/"+apiPathSegment(in.ID), nil, nil, "Category deleted"))
 }
 
-func (s *service) tripsIndex(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-	result, err := s.doAllPages(ctx, req, http.MethodGet, "/v2/trips/", api.TripIndexQuery(), nil, "Trip IDs and names, including followed trips")
+func (s *service) tripsIndex(ctx context.Context, req *mcp.CallToolRequest, in tripIndexInput) (*mcp.CallToolResult, any, error) {
+	result, err := s.doAllPages(ctx, req, http.MethodGet, "/v2/trips/", api.TripIndexQuery(in.IncludeDates), nil, "Trip IDs and names, including followed trips")
 	if err != nil {
 		return nil, nil, err
 	}
-	index, err := api.TripIndex(result["data"])
+	index, err := api.TripIndex(result["data"], in.IncludeDates)
 	if err != nil {
 		return nil, nil, err
 	}

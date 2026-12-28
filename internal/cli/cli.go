@@ -1003,10 +1003,23 @@ func formatTripIndex(entries []any) string {
 	var b strings.Builder
 	b.WriteString("Trips (including followed trips)\n")
 	for _, entry := range entries {
-		// Keep untrusted names and IDs on one terminal line.
-		id := strconv.Quote(valueString(entry, "id"))
-		name := strconv.Quote(valueString(entry, "name"))
-		fmt.Fprintf(&b, "%s  %s\n", id[1:len(id)-1], name[1:len(name)-1])
+		// Keep all API values on one terminal line.
+		text := func(key string) string {
+			quoted := strconv.Quote(valueString(entry, key))
+			return quoted[1 : len(quoted)-1]
+		}
+		fmt.Fprintf(&b, "%s  %s", text("id"), text("name"))
+		if dated, present := objectMap(entry)["has_dates"].(bool); present {
+			if dated {
+				fmt.Fprintf(&b, "  %s to %s", firstNonEmpty(text("starts_at"), "?"), firstNonEmpty(text("ends_at"), "?"))
+			} else {
+				b.WriteString("  Undated")
+			}
+			if zone := text("timezone"); zone != "" {
+				fmt.Fprintf(&b, "  %s", zone)
+			}
+		}
+		b.WriteByte('\n')
 	}
 	return b.String()
 }
@@ -1021,14 +1034,15 @@ func (a *app) trips(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "index":
-		if len(args) != 1 {
-			return usageError("trips index takes no arguments")
+		includeDates := len(args) == 2 && args[1] == "--dates"
+		if len(args) != 1 && !includeDates {
+			return usageError("usage: tripsy trips index [--dates]")
 		}
-		resp, err := a.client.RequestAllPages(ctx, http.MethodGet, "/v2/trips/", api.TripIndexQuery(), nil)
+		resp, err := a.client.RequestAllPages(ctx, http.MethodGet, "/v2/trips/", api.TripIndexQuery(includeDates), nil)
 		if err != nil {
 			return err
 		}
-		index, err := api.TripIndex(resp.Data)
+		index, err := api.TripIndex(resp.Data, includeDates)
 		if err != nil {
 			return err
 		}
@@ -2424,6 +2438,7 @@ func commandCatalog() []commandSpec {
 			Subcommands: []string{"index", "list", "following", "show", "create", "update", "delete"},
 			Examples: []string{
 				"tripsy trips index",
+				"tripsy trips index --dates",
 				"tripsy trips list",
 				"tripsy trips following",
 				"tripsy trips list --deleted",
@@ -2431,7 +2446,7 @@ func commandCatalog() []commandSpec {
 				"tripsy trips update 42 --description 'Summer vacation'",
 			},
 			Gotchas: []string{
-				"Use trips index for IDs and names across all accessible active trips, including followed trips. Use list or following for travel status and dates.",
+				"Use trips index for IDs and names across all accessible active trips, including followed trips. Add --dates for trip dates and timezone. Use list or following for travel status.",
 				"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.",
 				"Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1.",
 			},
