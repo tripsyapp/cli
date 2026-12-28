@@ -307,7 +307,7 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 
 func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httptest.Server {
 	t.Helper()
-	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
+	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true, RequestTokenOnly: true})
 	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
