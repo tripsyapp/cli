@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
 
 // JoinFields normalizes comma-separated field groups into a sorted, unique list.
@@ -81,4 +82,28 @@ func removeFieldsExclude(query url.Values, fields []string) {
 	} else {
 		query.Del("fields!")
 	}
+}
+
+// AttachmentListQuery keeps invalid cursors from silently requesting a full
+// download. The API subtracts two days before filtering by updated_at.
+func AttachmentListQuery(since *string) (url.Values, bool) {
+	if since == nil {
+		return nil, true
+	}
+	raw := *since
+	stamp, err := time.Parse(time.RFC3339, raw)
+	if err != nil || stamp.AddDate(0, 0, -2).Year() < 1 {
+		return nil, false
+	}
+	// time.Parse also accepts one-digit hours, commas, and out-of-range offsets.
+	if raw[len("2006-01-02T15")] != ':' || strings.Contains(raw, ",") {
+		return nil, false
+	}
+	if !strings.HasSuffix(raw, "Z") {
+		offset := raw[len(raw)-5:]
+		if offset[:2] > "23" || offset[3:] > "59" {
+			return nil, false
+		}
+	}
+	return url.Values{"updatedSince": {raw}}, true
 }

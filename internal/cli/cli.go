@@ -2054,6 +2054,9 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 		return err
 	}
 	for flag := range fs.values {
+		if flag == "updated-since" && args[0] != "show" {
+			continue
+		}
 		if flag != "trip" && flag != "in" && flag != "parent" {
 			return usageError("unsupported flag --%s", flag)
 		}
@@ -2080,7 +2083,17 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if len(fs.positionals) != 0 {
 		return usageError("list takes no attachment id")
 	}
-	resp, err := a.client.RequestAllPages(ctx, "GET", path, nil, nil)
+	var since *string
+	if values := fs.All("updated-since"); len(values) > 1 {
+		return usageError("supply --updated-since only once")
+	} else if len(values) == 1 {
+		since = &values[0]
+	}
+	query, ok := api.AttachmentListQuery(since)
+	if !ok {
+		return usageError("--updated-since requires an RFC3339 timestamp with a timezone")
+	}
+	resp, err := a.client.RequestAllPages(ctx, "GET", path, query, nil)
 	if err != nil {
 		return err
 	}
@@ -2453,7 +2466,7 @@ func commandCatalog() []commandSpec {
 			Usage:       "tripsy booking-emails <list|show> --trip ID [--parent type:id]",
 			Summary:     "Read booking emails attached to a trip or itinerary item.",
 			Subcommands: []string{"list", "show"},
-			Examples:    []string{"tripsy booking-emails list --trip 42", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
+			Examples:    []string{"tripsy booking-emails list --trip 42 --updated-since 2026-06-07T00:00:00Z", "tripsy booking-emails show 55 --trip 42 --parent activity:9"},
 		},
 		{
 			Name:        "inbox",
@@ -2468,6 +2481,7 @@ func commandCatalog() []commandSpec {
 			Summary:     "Get download URLs, move documents, attach links, and upload files.",
 			Subcommands: []string{"list", "show", "get", "update", "attach", "upload", "delete"},
 			Examples: []string{
+				"tripsy documents list --trip 42 --updated-since 2026-06-07T00:00:00Z",
 				"tripsy documents get 280258",
 				"tripsy documents attach --trip 42 --url https://tripsy.app --title Tripsy",
 				"tripsy documents upload boarding-pass.pdf --trip 42 --parent transportation:303",

@@ -55,12 +55,8 @@ type documentUploadInput struct {
 	Description   string `json:"description,omitempty" jsonschema:"Optional description."`
 }
 
-func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in attachmentParentInput) (*mcp.CallToolResult, any, error) {
-	path, err := attachmentPath(in, "v2", "documents")
-	if err != nil {
-		return nil, nil, err
-	}
-	return toolOutput(s.doAllPages(ctx, req, "GET", path, nil, nil, "Attached documents"))
+func (s *service) documentsList(ctx context.Context, req *mcp.CallToolRequest, in attachmentListInput) (*mcp.CallToolResult, any, error) {
+	return toolOutput(s.listAttachments(ctx, req, in, "documents", "Attached documents"))
 }
 
 func (s *service) documentShow(ctx context.Context, req *mcp.CallToolRequest, in attachmentShowInput) (*mcp.CallToolResult, any, error) {

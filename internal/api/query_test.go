@@ -69,3 +69,22 @@ func TestTripDataQuery(t *testing.T) {
 		t.Fatal("excluding no fields should preserve a nil query")
 	}
 }
+
+func TestAttachmentListQuery(t *testing.T) {
+	if q, ok := AttachmentListQuery(nil); !ok || q != nil {
+		t.Fatalf("unfiltered query %v, %v", q, ok)
+	}
+	for _, raw := range []string{"2026-06-07T12:34:56Z", "2026-06-07T12:34:56.001+05:30", "0001-01-03T00:00:00Z"} {
+		if q, ok := AttachmentListQuery(&raw); !ok || q.Get("updatedSince") != raw {
+			t.Errorf("query for %q = %v, %v", raw, q, ok)
+		}
+	}
+	for _, raw := range []string{
+		"", "0001-01-02T23:59:59Z", "2026-06-07", "2026-06-07T2:34:56Z",
+		"2026-06-07T12:34:56,01Z", "2026-06-07T12:34:56-24:00", "2026-06-07T12:34:56+05:60",
+	} {
+		if _, ok := AttachmentListQuery(&raw); ok {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}
