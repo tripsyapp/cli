@@ -81,11 +81,11 @@ func TestTripSummaryInvalidResults(t *testing.T) {
 	session, setHandler := connectTableSession(t, Options{})
 	for _, body := range []string{
 		`{"error":"private"}`,
-		`{"results":[{"owner":7,"id":{"name":"private"},"has_dates":false,"name":null,"timezone":null}]}`,
-		`{"results":[{"owner":7,"id":42,"has_dates":"private","name":null,"timezone":null}]}`,
-		`{"results":[{"owner":7,"id":42,"has_dates":false,"name":["private"],"timezone":null}]}`,
-		`{"results":[{"owner":7,"id":42,"has_dates":true,"name":null,"timezone":null,"starts_at":null,"ends_at":{"private":true}}]}`,
-		`{"results":[{"owner":7,"id":42,"has_dates":true,"name":null,"timezone":null}]}`,
+		`{"results":[{"owner":7,"guests":[],"id":{"name":"private"},"has_dates":false,"name":null,"timezone":null}]}`,
+		`{"results":[{"owner":7,"guests":[],"id":42,"has_dates":"private","name":null,"timezone":null}]}`,
+		`{"results":[{"owner":7,"guests":[],"id":42,"has_dates":false,"name":["private"],"timezone":null}]}`,
+		`{"results":[{"owner":7,"guests":[],"id":42,"has_dates":true,"name":null,"timezone":null,"starts_at":null,"ends_at":{"private":true}}]}`,
+		`{"results":[{"owner":7,"guests":[],"id":42,"has_dates":true,"name":null,"timezone":null}]}`,
 	} {
 		setHandler(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/me" {
@@ -97,6 +97,40 @@ func TestTripSummaryInvalidResults(t *testing.T) {
 		res := callTool(t, session, "tripsy_trips_list", map[string]any{"summary_only": true})
 		if !res.IsError || res.StructuredContent != nil || toolText(res) != "Tripsy request failed" {
 			t.Errorf("unexpected result %s", toolText(res))
+		}
+	}
+}
+
+func TestTripSummaryRequiresMembershipBeforeFiltering(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for _, membership := range []string{
+		``,
+		`"owner":7,`,
+		`"guests":[{"id":7,"permissions":{"is_travelling":true}}],`,
+		`"owner":null,"guests":[],`,
+		`"owner":8,"guests":null,`,
+		`"owner":8,"guests":[{"id":8}],`,
+		`"owner":7,"guests":[{}],`,
+		`"owner":8,"guests":[{"id":" 7","permissions":{"is_travelling":true}}],`,
+		`"owner":8,"guests":[{"id":7}],`,
+		`"owner":8,"guests":[{"id":7,"permissions":{"is_travelling":"false"}}],`,
+		`"owner":8,"guests":[{"id":7,"permissions":{"is_travelling":true}},{"id":7,"permissions":{"is_travelling":false}}],`,
+	} {
+		setHandler(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/me" {
+				w.Write([]byte(`{"id":7}`))
+				return
+			}
+			w.Write([]byte(`{"results":[
+				{"id":1,"owner":7,"guests":[],"name":"valid","timezone":null,"has_dates":false},
+				{` + membership + `"id":2,"name":"private","timezone":null,"has_dates":false}
+			]}`))
+		})
+		for _, tool := range []string{"tripsy_trips_list", "tripsy_trips_following_list"} {
+			res := callTool(t, session, tool, map[string]any{"summary_only": true})
+			if !res.IsError || res.StructuredContent != nil || toolText(res) != "Tripsy request failed" {
+				t.Errorf("%s accepted %q: %s", tool, membership, toolText(res))
+			}
 		}
 	}
 }

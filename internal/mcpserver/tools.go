@@ -476,6 +476,11 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err != nil {
 		return nil, nil, err
 	}
+	if in.SummaryOnly {
+		if err := validateTripMemberships(resp.Data, currentUserID); err != nil {
+			return nil, nil, err
+		}
+	}
 	api.FilterTripList(resp.Data, currentUserID, travelling)
 	if in.SummaryOnly {
 		resp.Data, err = tripSummaries(resp.Data)
