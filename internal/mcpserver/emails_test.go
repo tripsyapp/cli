@@ -156,3 +156,34 @@ func TestBookingEmailSummaryErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestBookingEmailSummaryInvalidPage(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for name, body := range map[string]string{
+		"trailing":             `{"results":[{"id":1}]} ` + privateDetail,
+		"duplicate":            `{"results":[{"id":1,"id":2}]}`,
+		"malformed attachment": `{"results":[{"id":1,"attachments":[{"payload":"` + privateDetail + `\x"}]}]}`,
+		"invalid utf8":         `{"results":[{"id":1,"content":"` + "\xff" + `"}]}`,
+		"invalid surrogate":    `{"results":[{"id":1,"subject":"\ud800"}]}`,
+		"dropped":              `{"results":[{"id":1}]}`,
+		"invalid id":           `{"results":[{"id":9223372036854775808}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "2" {
+					_, _ = w.Write([]byte(`{"results":[{"id":42,"subject":"` + privateDetail + `"}],"next":"/v2/trip/1/emails?page=2"}`))
+					return
+				}
+				if name == "dropped" {
+					w.Header().Set("Content-Length", "1024")
+				}
+				_, _ = w.Write([]byte(body))
+			})
+			res := callTool(t, session, "tripsy_emails_list", map[string]any{"trip_id": "1", "summary_only": true})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || toolText(res) != "Tripsy request failed" {
+				t.Fatalf("expected safe failure for %s", name)
+			}
+		})
+	}
+}

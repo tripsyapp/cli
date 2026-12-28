@@ -19,8 +19,16 @@ import (
 // Model a hosted list request with three confirmations, each with a 500 KiB
 // PDF. Both modes fetch the same full page. The two links are uncompressed.
 func BenchmarkBookingEmailList(b *testing.B) {
+	benchmarkBookingEmails(b, 3, []string{"full", "summary"})
+}
+
+func BenchmarkEightBookingEmailSummaries(b *testing.B) {
+	benchmarkBookingEmails(b, 8, []string{"summary"})
+}
+
+func benchmarkBookingEmails(b *testing.B, count int, modes []string) {
 	var emails []any
-	for i := range 3 {
+	for i := range count {
 		emails = append(emails, map[string]any{
 			"id": i + 1, "subject": fmt.Sprintf("Booking %d", i+1), "date": "2026-05-07T12:34:00Z",
 			"body_preview": "Booking confirmed", "content": strings.Repeat("<p>Booking confirmed</p>", 800),
@@ -43,7 +51,7 @@ func BenchmarkBookingEmailList(b *testing.B) {
 	defer backend.Close()
 	server := NewWithClientOptions(api.NewClient(backend.URL, "test-token"), config.NewStore(b.TempDir()), Options{DisableRawRequest: true})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
-	for _, mode := range []string{"full", "summary"} {
+	for _, mode := range modes {
 		b.Run(mode, func(b *testing.B) {
 			args := `{"trip_id":"42"}`
 			if mode == "summary" {
@@ -57,7 +65,7 @@ func BenchmarkBookingEmailList(b *testing.B) {
 				req.Header.Set("Accept", "application/json, text/event-stream")
 				res := httptest.NewRecorder()
 				handler.ServeHTTP(res, req)
-				if res.Code != http.StatusOK || !bytes.Contains(res.Body.Bytes(), []byte("Booking 3")) {
+				if res.Code != http.StatusOK || !bytes.Contains(res.Body.Bytes(), []byte(fmt.Sprintf("Booking %d", count))) {
 					b.Fatal("missing booking")
 				}
 				size = res.Body.Len()

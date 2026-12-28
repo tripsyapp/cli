@@ -42,6 +42,7 @@ type service struct {
 	client            *api.Client
 	store             *config.Store
 	disableRawRequest bool
+	emailMetadataOnly bool
 }
 
 const (
@@ -323,6 +324,9 @@ func (s *service) doAllPages(ctx context.Context, req *mcp.CallToolRequest, meth
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
 		return nil, err
+	}
+	if s.emailMetadataOnly {
+		client = client.WithBookingEmailMetadataOnly()
 	}
 	resp, err := client.RequestAllPages(ctx, method, path, query, body)
 	if err != nil {
