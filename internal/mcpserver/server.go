@@ -112,6 +112,10 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 			Tools: &mcp.ToolCapabilities{ListChanged: false},
 		},
 	})
+	if opts.RequestTokenOnly {
+		// HTTP servers share their static tool definitions across connections.
+		server.AddReceivingMiddleware(cacheDiscoverySchemas)
+	}
 	server.AddReceivingMiddleware(sanitizeInternalErrors)
 	s.register(server)
 	return server
