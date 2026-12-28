@@ -134,3 +134,27 @@ func TestTripsIndex(t *testing.T) {
 		t.Errorf("terminal output %q", buf.String())
 	}
 }
+
+func TestTripsIndexDates(t *testing.T) {
+	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/trips/" || r.URL.Query().Get("fields") != "id,name,has_dates,starts_at,ends_at,timezone" || len(r.URL.Query()) != 1 {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		w.Write([]byte(`{"results":[{"id":"4","name":"Rome","timezone":"Europe/Rome\u001b[2J","has_dates":true,"starts_at":"2027-01-01\n","ends_at":null},{"id":6,"name":"Paris","has_dates":false,"timezone":null,"starts_at":"hidden","ends_at":"hidden","guests":[{"id":7,"permissions":{"is_travelling":false}}]}]}`))
+	})
+	defer cleanup()
+	for _, extra := range []string{"--dates", "--deleted", "--fields", "8"} {
+		if err := a.trips(t.Context(), []string{"index", "--dates", extra}); err == nil {
+			t.Errorf("accepted %q", extra)
+		}
+	}
+	a.out.JSON = false
+	a.out.IsTerminal = true
+	if err := a.trips(t.Context(), []string{"index", "--dates"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "Trips (including followed trips)\n4  Rome  2027-01-01\\n to ?  Europe/Rome\\x1b[2J\n6  Paris  Undated\n"
+	if got := a.stdout.(*bytes.Buffer).String(); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
