@@ -94,6 +94,14 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 		Version:    opts.Version,
 		WebsiteURL: "https://tripsy.app",
 	}, &mcp.ServerOptions{
+		// Only the fixed tool definitions can be reused. Keep the hint private
+		// and short-lived because deployments can change the available tools.
+		SetCacheable: func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
+			if list, ok := req.(*mcp.ListToolsRequest); ok && list.ProtocolVersion() == "2026-07-28" {
+				c.TTLMs = 60_000
+				c.CacheScope = "private"
+			}
+		},
 		Capabilities: &mcp.ServerCapabilities{
 			Logging: &mcp.LoggingCapabilities{},
 			// Tools are fixed at startup. The SDK otherwise advertises listChanged,
