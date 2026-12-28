@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tripsyapp/cli/v2/internal/api"
 )
 
 const privateDetail = "private-upstream-detail"
@@ -55,6 +57,25 @@ func TestToolErrorDisclosure(t *testing.T) {
 			t.Errorf("unexpected pagination error: %q", toolText(res))
 		}
 	})
+}
+
+func TestPublicToolErrorLimitGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{api.ErrResponseSizeLimit, "response size limit exceeded, request fewer fields or a shorter range"},
+		{api.ErrPageLimit, "page limit exceeded, narrow the requested range"},
+	} {
+		for _, err := range []error{tc.err, fmt.Errorf("%s: %w", privateDetail, tc.err)} {
+			if got := publicToolError(err).Error(); got != tc.want {
+				t.Errorf("limit guidance = %q, want %q", got, tc.want)
+			}
+		}
+		if got := publicToolError(errors.New(tc.want)).Error(); got != "Tripsy request failed" {
+			t.Errorf("untrusted error with identical text was forwarded: %q", got)
+		}
+	}
 }
 
 type brokenOutput struct{}
