@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -1250,6 +1251,35 @@ var expenseResource = resourceSpec{
 	Columns:      []string{"id", "title", "date", "price", "currency"},
 }
 
+func formatCategoryDetails(items []any, query url.Values) string {
+	// Honor field selection even if the API returns a full category.
+	fields := strings.Split(api.JoinFields(query["fields"]), ",")
+	excluded := strings.Split(api.JoinFields(query["fields!"]), ",")
+	var b strings.Builder
+	zones := displayZones{}
+	for _, item := range items {
+		row := objectMap(item)
+		category := make(map[string]any, len(customCategoryDetailFields))
+		for _, key := range customCategoryDetailFields {
+			if (query.Has("fields") && !slices.Contains(fields, key)) || slices.Contains(excluded, key) {
+				continue
+			}
+			value, ok := row[key]
+			if !ok || !isDetailScalar(value) {
+				continue
+			}
+			// Category labels are user-controlled. Keep each value on its own line.
+			if text, ok := value.(string); ok && strings.ContainsFunc(text, func(r rune) bool { return !strconv.IsPrint(r) }) {
+				quoted := strconv.Quote(text)
+				value = quoted[1 : len(quoted)-1]
+			}
+			category[key] = value
+		}
+		zones.writeFullObject(&b, "Category", category, customCategoryDetailFields)
+	}
+	return b.String()
+}
+
 func (a *app) categories(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1260,11 +1290,12 @@ func (a *app) categories(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
-		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/categories", commonListQuery(fs), nil)
+		query := commonListQuery(fs)
+		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/categories", query, nil)
 		if err != nil {
 			return err
 		}
@@ -1276,6 +1307,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 				{Action: "create", Cmd: "tripsy categories create --name <name> --slug <slug>"},
 			},
 			FormatHuman: func() string {
+				if items := results(resp.Data); fs.Bool("details") && !fs.Bool("deleted") && len(items) > 0 {
+					return formatCategoryDetails(items, query)
+				}
 				return formatObjects("Categories", resp.Data, "id", "slug", "name", "icon_name", "color")
 			},
 		})
@@ -2409,6 +2443,7 @@ func commandCatalog() []commandSpec {
 			Subcommands: []string{"list", "show", "create", "update", "replace", "delete"},
 			Examples: []string{
 				"tripsy categories list",
+				"tripsy categories list --details",
 				"tripsy categories create --name 'Golf Clubs' --slug golf-clubs --icon-name golf --color AABBCC",
 				"tripsy categories update 12 --color 112233",
 			},
