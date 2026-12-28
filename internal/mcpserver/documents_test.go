@@ -289,6 +289,9 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 					t.Fatalf("unexpected upload error: %s", toolText(res))
 				}
 				if uploadStatus == 200 && attachStatus != 200 {
+					if strings.Contains(toolText(res), "No file bytes were uploaded") {
+						t.Error("attachment failure incorrectly reported as preparation failure")
+					}
 					assertNoInternalDetails(t, res)
 					var envelope struct {
 						Data struct {
@@ -337,5 +340,29 @@ func TestDocumentUploadRejectsUntrustedDestinationsAndHeaders(t *testing.T) {
 	}
 	if called {
 		t.Fatal("unsafe upload reached transport")
+	}
+}
+
+func TestInlineDocumentPreparationFailure(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
+	for name, body := range map[string]string{
+		"unexpected shape": `["` + privateDetail + `"]`,
+		"missing receipt":  `{"object_key":"` + privateDetail + `"}`,
+		"invalid headers":  `{"object_key":"key","method":"PUT","visibility":"private","upload_token":"` + privateDetail + `","headers":{"x":42}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.URL.Path != "/v1/storage/uploads" {
+					t.Error("request after invalid preparation")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, body)
+			})
+			res := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "1", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || toolText(res) != "Document preparation failed. No file bytes were uploaded." {
+				t.Error("missing preparation guidance")
+			}
+		})
 	}
 }

@@ -30,6 +30,9 @@ func publicToolError(err error) error {
 	case *api.Error:
 		return fmt.Errorf("Tripsy API returned HTTP %d", e.StatusCode)
 	case api.TransportationTypeError:
+		if e == api.ErrTransportationTypeNotString {
+			return api.ErrTransportationTypeNotString
+		}
 		return errors.New(api.TransportationTypeGuidance)
 	}
 	// Return only the fixed guidance, never a wrapper or its context.

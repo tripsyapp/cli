@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -180,21 +179,22 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, nil, err
 	}
+	const errPreparation clientError = "Document preparation failed. No file bytes were uploaded."
 	info, ok := response.Data.(map[string]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("invalid storage upload response")
+		return nil, nil, errPreparation
 	}
 	value := func(key string) string { str, _ := info[key].(string); return str }
 	key, receipt := value("object_key"), value("upload_token")
 	if !validDocumentObjectKey(key) || receipt == "" || value("visibility") != "private" || value("method") != "PUT" {
-		return nil, nil, fmt.Errorf("API did not return a private document upload receipt")
+		return nil, nil, errPreparation
 	}
 	headers := map[string]string{}
 	if fields, ok := info["headers"].(map[string]any); ok {
 		for field, val := range fields {
 			str, ok := val.(string)
 			if !ok {
-				return nil, nil, fmt.Errorf("invalid upload headers")
+				return nil, nil, errPreparation
 			}
 			headers[field] = str
 		}
