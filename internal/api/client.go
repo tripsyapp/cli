@@ -144,12 +144,19 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
+	// Skip plain GET bodies that cannot fit. A compressed length is not
+	// a decoded byte count, and a small or missing length proves nothing.
+	oversized := resp.ContentLength > limit && req.Method == http.MethodGet &&
+		resp.StatusCode == http.StatusOK && !resp.Uncompressed && resp.Header.Get("Content-Encoding") == ""
+	var raw []byte
+	if !oversized {
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	if int64(len(raw)) > limit {
+	if oversized || int64(len(raw)) > limit {
 		if resp.StatusCode >= 400 {
 			return nil, &Error{StatusCode: resp.StatusCode}
 		}
