@@ -68,10 +68,18 @@ func TestListToolsIncludesCoreTripsySurface(t *testing.T) {
 			t.Fatalf("missing tool %s", name)
 		}
 		var schema struct {
-			Properties map[string]json.RawMessage `json:"properties"`
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
 		}
 		if err := json.Unmarshal([]byte(toolSchemaString(t, tool)), &schema); err != nil {
 			t.Fatal(err)
+		}
+		if name == "tripsy_transportations_create" {
+			guidance := schema.Properties["transport_number"].Description
+			if !strings.Contains(guidance, "service number") || !strings.Contains(guidance, "provider_reservation_code") {
+				t.Errorf("transport_number should distinguish booking references from service numbers: %q", guidance)
+			}
 		}
 		for _, field := range fields {
 			if _, ok := schema.Properties[field]; !ok {
@@ -137,7 +145,8 @@ func TestTripsFollowingListFiltersNonTravellingTrips(t *testing.T) {
 		case "/v2/trips/":
 			_, _ = w.Write([]byte(`{"count":2,"next":null,"previous":null,"results":[{"id":42,"name":"Following","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":false}}]},{"id":43,"name":"Travelling","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":true}}]}]}`))
 		default:
-			t.Fatalf("unexpected request URI: %s", r.URL.RequestURI())
+			t.Errorf("unexpected request URI: %s", r.URL.RequestURI())
+			w.WriteHeader(http.StatusNotFound)
 		}
 	})
 	session, cleanup := connectTestSession(t, "test-token", handler)
@@ -277,7 +286,7 @@ func TestTripCreateSendsAuthenticatedTripsyRequest(t *testing.T) {
 func TestCategoryCreateSendsAuthenticatedTripsyRequest(t *testing.T) {
 	var called atomic.Int32
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called.Add(1)
+		attempt := called.Add(1)
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
@@ -303,6 +312,10 @@ func TestCategoryCreateSendsAuthenticatedTripsyRequest(t *testing.T) {
 			}
 		}
 
+		if attempt == 2 {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":12,"owner":1,"slug":"golf-clubs","icon_name":"golf","name":"Golf Clubs","color":"AABBCC"}`))
@@ -310,12 +323,13 @@ func TestCategoryCreateSendsAuthenticatedTripsyRequest(t *testing.T) {
 	session, cleanup := connectTestSession(t, "test-token", handler)
 	defer cleanup()
 
-	res := callTool(t, session, "tripsy_categories_create", map[string]any{
+	args := map[string]any{
 		"name":      "Golf Clubs",
 		"slug":      "golf-clubs",
 		"icon_name": "golf",
 		"color":     "AABBCC",
-	})
+	}
+	res := callTool(t, session, "tripsy_categories_create", args)
 	if res.IsError {
 		t.Fatalf("tool returned error: %s", toolText(res))
 	}
@@ -329,6 +343,14 @@ func TestCategoryCreateSendsAuthenticatedTripsyRequest(t *testing.T) {
 	}
 	if structured["summary"] != "Category created" {
 		t.Fatalf("summary = %v, want Category created", structured["summary"])
+	}
+	duplicate := callTool(t, session, "tripsy_categories_create", args)
+	if duplicate.IsError {
+		t.Fatal(toolText(duplicate))
+	}
+	got := structuredMap(t, duplicate)
+	if called.Load() != 2 || fmt.Sprint(got["status_code"]) != "200" || got["data"] != nil || got["summary"] != "Category already exists" {
+		t.Fatalf("unexpected duplicate category response: %v", got)
 	}
 }
 
@@ -422,8 +444,9 @@ func TestActivityCreateRequiresCoordinates(t *testing.T) {
 			args: map[string]any{
 				"trip_id": "42",
 				"data": map[string]any{
-					"name":     "Colosseum Tour",
-					"latitude": 41.8902,
+					"name":      "Colosseum Tour",
+					"latitude":  41.8902,
+					"longitude": 12.4922,
 				},
 			},
 			want: []string{"required", "latitude", "longitude"},
@@ -477,6 +500,7 @@ func TestActivityCreateForwardsZeroCoordinates(t *testing.T) {
 		"trip_id":       "42",
 		"name":          "Colosseum Tour",
 		"activity_type": "tour",
+		"data":          map[string]any{"latitude": 45.0, "longitude": -74.0},
 		"latitude":      0.0,
 		"longitude":     12.4922,
 	})
@@ -546,7 +570,11 @@ func TestTransportationCreateAcceptsTypedTransferFields(t *testing.T) {
 		}
 		for key, want := range map[string]any{
 			"name":                  "Transfer to Hotel Eden",
-			"transportation_type":   "roadtrip",
+			"transportation_type":   "transfer",
+			"departure_latitude":    41.8003,
+			"departure_longitude":   12.2389,
+			"arrival_latitude":      41.9081,
+			"arrival_longitude":     12.4882,
 			"departure_description": "Rome Fiumicino Airport",
 			"departure_address":     "Via dell'Aeroporto di Fiumicino, 00054 Fiumicino RM, Italy",
 			"arrival_description":   "Hotel Eden",
@@ -555,9 +583,6 @@ func TestTransportationCreateAcceptsTypedTransferFields(t *testing.T) {
 			if body[key] != want {
 				t.Errorf("body[%s] = %v, want %v", key, body[key], want)
 			}
-		}
-		if body["departure_latitude"] != 41.8003 || body["arrival_longitude"] != 12.4882 {
-			t.Errorf("coordinates not forwarded: %#v", body)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -570,7 +595,7 @@ func TestTransportationCreateAcceptsTypedTransferFields(t *testing.T) {
 	res := callTool(t, session, "tripsy_transportations_create", map[string]any{
 		"trip_id":               "42",
 		"name":                  "Transfer to Hotel Eden",
-		"transportation_type":   "roadtrip",
+		"transportation_type":   "transfer",
 		"departure_description": "Rome Fiumicino Airport",
 		"departure_address":     "Via dell'Aeroporto di Fiumicino, 00054 Fiumicino RM, Italy",
 		"departure_latitude":    41.8003,
@@ -900,6 +925,12 @@ func TestRawRequestRejectsUnavailableOrTypedOnlyCapabilities(t *testing.T) {
 		{path: "/v1/documents/123/get", want: "document endpoints"},
 		{path: "/v1/trip/42/activity/9/documents", want: "document endpoints"},
 		{path: "/v1/storage/uploads", want: "upload endpoints"},
+		{path: "/v1/%65mails", want: "email endpoints"},
+		{path: "/v1/me?name=test", want: "query"},
+		{path: "/v1/me#user", want: "path"},
+		{path: "/v1/trip/a%2Fb", want: "path"},
+		{path: "/v1/trip/../me", want: "path"},
+		{path: "/v1/trip/%zz", want: "path"},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
 			res := callTool(t, session, "tripsy_raw_request", map[string]any{
@@ -913,6 +944,22 @@ func TestRawRequestRejectsUnavailableOrTypedOnlyCapabilities(t *testing.T) {
 				t.Fatalf("error text = %q, want %q", toolText(res), tt.want)
 			}
 		})
+	}
+}
+
+func TestRawRequestKeepsPathAndQuerySeparate(t *testing.T) {
+	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/v1/trip/My%20Trip/" || r.URL.Query().Get("filter") != "a+b" {
+			t.Errorf("unexpected request URI: %s", r.URL.RequestURI())
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer cleanup()
+	res := callTool(t, session, "tripsy_raw_request", map[string]any{
+		"method": "GET", "path": "/v1/trip/My%20Trip/", "query": map[string]string{"filter": "a+b"},
+	})
+	if res.IsError || fmt.Sprint(structuredMap(t, res)["status_code"]) != "204" {
+		t.Fatal(toolText(res))
 	}
 }
 

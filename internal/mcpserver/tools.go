@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -119,7 +120,7 @@ type transportationCreateInput struct {
 	Description             string         `json:"description,omitempty" jsonschema:"Optional transportation description."`
 	Notes                   string         `json:"notes,omitempty" jsonschema:"Optional notes."`
 	Company                 string         `json:"company,omitempty" jsonschema:"Carrier, operator, or transfer company."`
-	TransportNumber         string         `json:"transport_number,omitempty" jsonschema:"Flight, train, bus, or booking number when relevant."`
+	TransportNumber         string         `json:"transport_number,omitempty" jsonschema:"Flight, train, bus, or service number. Use provider_reservation_code for booking references."`
 	VehicleDescription      string         `json:"vehicle_description,omitempty" jsonschema:"Vehicle description for cars, transfers, and roadtrips."`
 	ProviderReservationCode string         `json:"provider_reservation_code,omitempty" jsonschema:"Provider-issued reservation, confirmation, or booking code for this transportation segment. Use this for booking/confirmation codes; use transport_number for the flight, train, bus, or service number."`
 	Price                   *float64       `json:"price,omitempty" jsonschema:"Optional price."`
@@ -174,7 +175,7 @@ type tripResourceUpdateInput struct {
 
 type rawRequestInput struct {
 	Method string            `json:"method" jsonschema:"HTTP method such as GET, POST, PATCH, or DELETE."`
-	Path   string            `json:"path" jsonschema:"Tripsy API path such as /v1/me or /v1/trips."`
+	Path   string            `json:"path" jsonschema:"Tripsy API path such as /v1/me or /v1/trips. Supply query parameters separately in query."`
 	Query  map[string]string `json:"query,omitempty" jsonschema:"Optional query parameters."`
 	Data   map[string]any    `json:"data,omitempty" jsonschema:"Optional JSON object request body."`
 }
@@ -239,16 +240,25 @@ func (s *service) rawRequest(ctx context.Context, req *mcp.CallToolRequest, in r
 	default:
 		return nil, nil, fmt.Errorf("unsupported method %q; expected GET, POST, PATCH, PUT, or DELETE", method)
 	}
-	path := strings.TrimSpace(in.Path)
-	if path == "" {
+	rawPath := strings.TrimSpace(in.Path)
+	if rawPath == "" {
 		return nil, nil, fmt.Errorf("path is required")
 	}
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+	if !strings.HasPrefix(rawPath, "/") || strings.HasPrefix(rawPath, "//") {
 		return nil, nil, fmt.Errorf("path must be a Tripsy API path beginning with /")
 	}
-	if err := allowRawRequestPath(method, path); err != nil {
+	if strings.ContainsAny(rawPath, "?#") {
+		return nil, nil, fmt.Errorf("path cannot include a query or fragment; supply query parameters in query")
+	}
+	route, err := url.ParseRequestURI(rawPath)
+	if err != nil || strings.ContainsAny(route.Path, "\\%?#") || strings.Count(route.Path, "/") != strings.Count(rawPath, "/") {
+		return nil, nil, fmt.Errorf("invalid or ambiguous Tripsy API path")
+	}
+	if err := allowRawRequestPath(method, route.Path); err != nil {
 		return nil, nil, err
 	}
+	// Regenerate the wire path from the decoded path checked above.
+	route.RawPath = ""
 	query := url.Values{}
 	for key, value := range in.Query {
 		query.Set(key, value)
@@ -257,7 +267,7 @@ func (s *service) rawRequest(ctx context.Context, req *mcp.CallToolRequest, in r
 	if len(in.Data) > 0 {
 		body = in.Data
 	}
-	return toolOutput(s.do(ctx, req, method, path, query, body, "Raw Tripsy API response"))
+	return toolOutput(s.do(ctx, req, method, route.EscapedPath(), query, body, "Raw Tripsy API response"))
 }
 
 func (s *service) itineraryGuidance(context.Context, *mcp.CallToolRequest, itineraryGuidanceInput) (*mcp.CallToolResult, any, error) {
@@ -343,7 +353,10 @@ func (s *service) itineraryGuidance(context.Context, *mcp.CallToolRequest, itine
 }
 
 func allowRawRequestPath(method, apiPath string) error {
-	cleaned := path.Clean("/" + strings.TrimLeft(apiPath, "/"))
+	cleaned := path.Clean(apiPath)
+	if apiPath != cleaned && apiPath != cleaned+"/" {
+		return fmt.Errorf("path cannot contain empty or relative segments")
+	}
 	if cleaned == "/v1/automation/emails" || strings.HasPrefix(cleaned, "/v1/automation/emails/") {
 		return fmt.Errorf("inbox endpoints must use the dedicated tripsy_inbox_list, tripsy_inbox_show, tripsy_inbox_update, or tripsy_inbox_delete tools")
 	}
@@ -401,7 +414,15 @@ func (s *service) categoryCreate(ctx context.Context, req *mcp.CallToolRequest, 
 	if len(payload) == 0 {
 		return nil, nil, fmt.Errorf("data is required")
 	}
-	return toolOutput(s.do(ctx, req, "POST", "/v1/categories", nil, payload, "Category created"))
+	resp, err := s.request(ctx, req, http.MethodPost, "/v1/categories", nil, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	summary := "Category created"
+	if resp.StatusCode == http.StatusOK && resp.Data == nil {
+		summary = "Category already exists"
+	}
+	return nil, envelope(resp, summary), nil
 }
 
 func (s *service) categoryUpdate(ctx context.Context, req *mcp.CallToolRequest, in customCategoryUpdateInput) (*mcp.CallToolResult, any, error) {

@@ -258,7 +258,9 @@ func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httpt
 	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
-	registerMCPHTTPHandlers(mux, "/mcp", protected)
+	if _, err := registerMCPHTTPHandlers(mux, "/mcp", protected); err != nil {
+		t.Fatal(err)
+	}
 	return httptest.NewServer(mux)
 }
 

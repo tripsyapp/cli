@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -114,7 +115,6 @@ type hostedOAuthConfig struct {
 }
 
 func runHTTP(server *mcp.Server, info mcpserver.RuntimeInfo, addr, path string, stateless, jsonResponse, requireBearer bool, oauthConfig hostedOAuthConfig) {
-	path = normalizeHTTPPath(path)
 	httpHandler := newMCPHTTPHandler(server, stateless, jsonResponse, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if requireBearer {
 		verifier := mcpserver.BearerTokenVerifier(info.APIBase)
@@ -141,8 +141,11 @@ func runHTTP(server *mcp.Server, info mcpserver.RuntimeInfo, addr, path string, 
 			ResourceTOSURI:         "https://tripsy.app/terms",
 		}))
 	}
-	paths := registerMCPHTTPHandlers(mux, path, httpHandler)
-	log.Printf("Tripsy MCP listening on http://%s%s (aliases=%s api_base=%s auth_backend=%s has_token=%t require_bearer=%t)", addr, path, strings.Join(paths, ","), info.APIBase, info.AuthBackend, info.HasToken, requireBearer)
+	paths, err := registerMCPHTTPHandlers(mux, path, httpHandler)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("Tripsy MCP listening on http://%s%s (aliases=%s api_base=%s auth_backend=%s has_token=%t require_bearer=%t)", addr, paths[0], strings.Join(paths, ","), info.APIBase, info.AuthBackend, info.HasToken, requireBearer)
 	log.Fatal(newHTTPServer(addr, redirectBrowserToMCPDocumentation(mux)).ListenAndServe())
 }
 
@@ -251,7 +254,7 @@ func acceptsHTML(accept string) bool {
 		}
 		if quality, ok := params["q"]; ok {
 			parsedQuality, err := strconv.ParseFloat(quality, 64)
-			if err != nil || parsedQuality <= 0 {
+			if err != nil || !(parsedQuality > 0 && parsedQuality <= 1) {
 				continue
 			}
 		}
@@ -271,8 +274,18 @@ func normalizeHTTPPath(path string) string {
 	return path
 }
 
-func registerMCPHTTPHandlers(mux *http.ServeMux, path string, handler http.Handler) []string {
-	path = normalizeHTTPPath(path)
+func registerMCPHTTPHandlers(mux *http.ServeMux, endpoint string, handler http.Handler) ([]string, error) {
+	endpoint = normalizeHTTPPath(endpoint)
+	u, err := url.ParseRequestURI(endpoint)
+	if err != nil || strings.ContainsAny(endpoint, " \t?#{}\\") {
+		return nil, fmt.Errorf("invalid --http-path %q: expected a literal URL path", endpoint)
+	}
+	if strings.Contains(u.Path, "//") || (u.Path != "/" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/")) {
+		return nil, fmt.Errorf("invalid --http-path %q: use a clean path without empty or dot segments", endpoint)
+	}
+	if _, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: u}); pattern != "" {
+		return nil, fmt.Errorf("invalid --http-path %q: conflicts with %q", endpoint, pattern)
+	}
 	registered := make([]string, 0, 2)
 	register := func(endpoint string) {
 		pattern := endpoint
@@ -283,11 +296,11 @@ func registerMCPHTTPHandlers(mux *http.ServeMux, path string, handler http.Handl
 		registered = append(registered, endpoint)
 	}
 
-	register(path)
-	if path != "/" {
+	register(endpoint)
+	if endpoint != "/" {
 		register("/")
 	}
-	return registered
+	return registered, nil
 }
 
 func (c hostedOAuthConfig) enabled() bool {

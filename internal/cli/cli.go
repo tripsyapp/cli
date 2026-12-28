@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -118,51 +120,60 @@ func shouldRunWithoutConfig(root rootOptions, args []string) bool {
 	}
 }
 
+var commandAliases = map[string]string{
+	"trip":           "trips",
+	"hosting":        "hostings",
+	"activity":       "activities",
+	"transportation": "transportations",
+	"expense":        "expenses",
+	"category":       "categories",
+	"email":          "emails",
+	"document":       "documents",
+	"docs":           "documents",
+	"upload":         "uploads",
+}
+
 func (a *app) execute(ctx context.Context) error {
 	if a.root.Version {
 		return a.version()
 	}
-	if len(a.args) == 0 {
-		return a.render(output.Result{Data: commandCatalog(), Summary: "Tripsy CLI commands", Human: rootHelp()})
+	if len(a.args) > 0 && a.args[0] == "help" {
+		return a.handleHelp(a.args[1:])
+	}
+	if a.root.Help || len(a.args) == 0 {
+		return a.handleHelp(a.args)
 	}
 
-	if a.root.Help {
-		return a.handleHelp()
-	}
-
-	switch a.args[0] {
-	case "help":
-		a.args = append(a.args[:0], a.args[1:]...)
-		return a.handleHelp()
+	switch cmp.Or(commandAliases[a.args[0]], a.args[0]) {
 	case "auth":
 		return a.auth(ctx, a.args[1:])
 	case "me":
 		return a.me(ctx, a.args[1:])
-	case "trips", "trip":
+	case "trips":
 		return a.trips(ctx, a.args[1:])
-	case "hostings", "hosting":
+	case "hostings":
 		return a.resource(ctx, hostingResource, a.args[1:])
-	case "activities", "activity":
+	case "activities":
 		return a.resource(ctx, activityResource, a.args[1:])
-	case "transportations", "transportation":
+	case "transportations":
 		return a.resource(ctx, transportationResource, a.args[1:])
-	case "expenses", "expense":
+	case "expenses":
 		return a.resource(ctx, expenseResource, a.args[1:])
-	case "categories", "category":
+	case "categories":
 		return a.categories(ctx, a.args[1:])
 	case "collaborators":
 		return a.collaborators(ctx, a.args[1:])
 	case "guests":
 		return a.guests(ctx, a.args[1:])
-	case "emails", "email":
+	case "emails":
 		return a.emails(ctx, a.args[1:])
 	case "booking-emails":
 		return a.attachmentRead(ctx, "emails", a.args[1:])
 	case "inbox":
 		return a.inbox(ctx, a.args[1:])
-	case "documents", "document", "docs":
+	case "documents":
 		return a.documents(ctx, a.args[1:])
-	case "uploads", "upload":
+	case "uploads":
 		return a.uploads(ctx, a.args[1:])
 	case "request":
 		return a.rawRequest(ctx, a.args[1:])
@@ -178,7 +189,7 @@ func (a *app) execute(ctx context.Context) error {
 }
 
 func (a *app) version() error {
-	if a.root.JSON {
+	if a.root.JSON || a.root.Quiet {
 		return a.render(output.Result{
 			Data: map[string]any{
 				"version": Version,
@@ -192,26 +203,22 @@ func (a *app) version() error {
 	return err
 }
 
-func (a *app) handleHelp() error {
-	if a.root.Agent {
-		if len(a.args) == 0 {
+func (a *app) handleHelp(args []string) error {
+	if len(args) == 0 {
+		if a.root.Agent {
 			return a.render(output.Result{Data: commandCatalog(), Summary: "Agent command catalog"})
 		}
-		spec, ok := findCommand(a.args[0])
-		if !ok {
-			return usageError("unknown command %q", a.args[0])
-		}
-		return a.render(output.Result{Data: spec, Summary: spec.Summary})
-	}
-
-	if len(a.args) == 0 {
 		return a.render(output.Result{Data: commandCatalog(), Summary: "Tripsy CLI commands", Human: rootHelp()})
 	}
-	spec, ok := findCommand(a.args[0])
+	spec, ok := findCommand(args[0])
 	if !ok {
-		return usageError("unknown command %q", a.args[0])
+		return usageError("unknown command %q", args[0])
 	}
-	return a.render(output.Result{Data: spec, Summary: spec.Summary, Human: commandHelp(spec)})
+	result := output.Result{Data: spec, Summary: spec.Summary}
+	if !a.root.Agent {
+		result.Human = commandHelp(spec)
+	}
+	return a.render(result)
 }
 
 func (a *app) render(result output.Result) error {
@@ -233,6 +240,7 @@ func parseRootFlags(args []string) (rootOptions, []string, error) {
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		name, value, inline := strings.Cut(arg, "=")
 		switch {
 		case arg == "--":
 			remaining = append(remaining, args[i+1:]...)
@@ -247,46 +255,31 @@ func parseRootFlags(args []string) (rootOptions, []string, error) {
 			opts.Version = true
 		case arg == "--agent":
 			opts.Agent = true
-		case arg == "--api-base":
-			value, next, err := requireFlagValue(args, i, arg)
-			if err != nil {
-				return opts, nil, err
+		case name == "--api-base" || name == "--token" || name == "--config-dir":
+			if !inline {
+				if i+1 >= len(args) {
+					return opts, nil, usageError("%s requires a value", name)
+				}
+				i++
+				value = args[i]
 			}
-			opts.APIBase = value
-			i = next
-		case strings.HasPrefix(arg, "--api-base="):
-			opts.APIBase = strings.TrimPrefix(arg, "--api-base=")
-		case arg == "--token":
-			value, next, err := requireFlagValue(args, i, arg)
-			if err != nil {
-				return opts, nil, err
+			switch name {
+			case "--api-base":
+				opts.APIBase = value
+			case "--config-dir":
+				opts.ConfigDir = value
+			case "--token":
+				if len(remaining) >= 3 && slices.Equal(remaining[:3], []string{"auth", "token", "set"}) {
+					remaining = append(remaining, "--token="+value)
+				} else {
+					opts.Token = value
+				}
 			}
-			opts.Token = value
-			i = next
-		case strings.HasPrefix(arg, "--token="):
-			opts.Token = strings.TrimPrefix(arg, "--token=")
-		case arg == "--config-dir":
-			value, next, err := requireFlagValue(args, i, arg)
-			if err != nil {
-				return opts, nil, err
-			}
-			opts.ConfigDir = value
-			i = next
-		case strings.HasPrefix(arg, "--config-dir="):
-			opts.ConfigDir = strings.TrimPrefix(arg, "--config-dir=")
 		default:
 			remaining = append(remaining, arg)
 		}
 	}
 	return opts, remaining, nil
-}
-
-func requireFlagValue(args []string, index int, flag string) (string, int, error) {
-	next := index + 1
-	if next >= len(args) {
-		return "", index, usageError("%s requires a value", flag)
-	}
-	return args[next], next, nil
 }
 
 func isTerminal(w io.Writer) bool {
@@ -431,17 +424,18 @@ func decodePayload(raw string, target any) error {
 	return nil
 }
 
-func buildPayload(fs *flagSet, allowed []string) (map[string]any, error) {
-	payload := map[string]any{}
-	if fs.Bool("strict") {
-		fields := append([]string{"strict", "set", "data", "in", "trip", "parent", "query"}, allowed...)
-		if err := validateFlags(fs, fields); err != nil {
-			return nil, err
-		}
+func buildPayload(fs *flagSet, allowed []string, options ...string) (map[string]any, error) {
+	if err := validateFlags(fs, slices.Concat([]string{"strict", "set", "data"}, options, allowed)); err != nil {
+		return nil, err
 	}
-	if raw := fs.String("data"); raw != "" {
-		if err := decodePayload(raw, &payload); err != nil {
-			return nil, fmt.Errorf("--data must be a JSON object: %w", err)
+	return payloadFromFlags(fs, allowed)
+}
+
+func payloadFromFlags(fs *flagSet, allowed []string) (map[string]any, error) {
+	payload := map[string]any{}
+	if fs.Has("data") {
+		if err := decodePayload(fs.String("data"), &payload); err != nil {
+			return nil, usageError("--data must be a JSON object: %s", err)
 		}
 		if payload == nil {
 			return nil, usageError("--data must be a JSON object")
@@ -751,8 +745,11 @@ func (a *app) auth(ctx context.Context, args []string) error {
 			return usageError("auth login requires --username")
 		}
 
-		password := firstNonEmpty(fs.String("password"), os.Getenv("TRIPSY_PASSWORD"))
-		if password == "" {
+		password := fs.String("password")
+		if !fs.Has("password") {
+			password = os.Getenv("TRIPSY_PASSWORD")
+		}
+		if password == "" && !fs.Has("password") {
 			fmt.Fprint(a.stderr, "Password: ")
 			value, hidden, err := terminal.ReadPassword(a.stdin)
 			if hidden {
@@ -861,8 +858,16 @@ func (a *app) auth(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		newPassword := firstNonEmpty(fs.String("new-password"), fs.String("password"))
-		confirm := firstNonEmpty(fs.String("confirm-password"), fs.String("confirm"), newPassword)
+		newPassword := fs.String("new-password")
+		if !fs.Has("new-password") {
+			newPassword = fs.String("password")
+		}
+		confirm := newPassword
+		if fs.Has("confirm-password") {
+			confirm = fs.String("confirm-password")
+		} else if fs.Has("confirm") {
+			confirm = fs.String("confirm")
+		}
 		if newPassword == "" {
 			return usageError("auth change-password requires --new-password")
 		}
@@ -888,7 +893,10 @@ func (a *app) authToken(args []string) error {
 		if err != nil {
 			return err
 		}
-		if len(fs.positionals) > 1 {
+		if err := validateFlags(fs, []string{"token"}); err != nil {
+			return err
+		}
+		if len(fs.positionals)+len(fs.values["token"]) > 1 {
 			return usageError("auth token set accepts one token")
 		}
 		token := fs.String("token")
@@ -1298,6 +1306,9 @@ func (a *app) categories(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if resp.StatusCode == http.StatusOK && resp.Data == nil {
+			return a.render(output.Result{Summary: "Category already exists", Human: "Category already exists.\n"})
+		}
 		id := valueString(resp.Data, "id")
 		return a.render(output.Result{
 			Data:    resp.Data,
@@ -1375,8 +1386,8 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 			return usageError("%s list requires --trip", spec.Plural)
 		}
 		query := commonListQuery(fs)
-		if spec.FilterFlag != "" && fs.String(spec.FilterFlag) != "" {
-			query.Set(spec.FilterParam, fs.String(spec.FilterFlag))
+		if value := fs.String(spec.FilterFlag); value != "" || (spec.FilterFlag == "transportation-type" && fs.Has(spec.FilterFlag)) {
+			query.Set(spec.FilterParam, value)
 		}
 		query = spec.readResponseQuery(query)
 		// Terminal tables only need the displayed columns and the zones for local times.
@@ -1389,12 +1400,19 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if err != nil {
 			return err
 		}
+		createArgs := "--name <name>"
+		switch spec.Singular {
+		case "expense":
+			createArgs = "--title <title> --price <price> --currency <currency> --date <YYYY-MM-DD>"
+		case "activity":
+			createArgs += " --latitude <latitude> --longitude <longitude>"
+		}
 		return a.render(output.Result{
 			Data:    resp.Data,
 			Summary: fmt.Sprintf("%d %s", len(results(resp.Data)), spec.Plural),
 			Breadcrumbs: []output.Breadcrumb{
 				{Action: "show", Cmd: fmt.Sprintf("tripsy %s show --trip %s <id>", spec.Plural, tripID)},
-				{Action: "create", Cmd: fmt.Sprintf("tripsy %s create --trip %s --name <name>", spec.Plural, tripID)},
+				{Action: "create", Cmd: fmt.Sprintf("tripsy %s create --trip %s %s", spec.Plural, tripID, createArgs)},
 			},
 			FormatHuman: func() string { return formatObjects(title(spec.Plural), resp.Data, spec.Columns...) },
 		})
@@ -1435,7 +1453,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if tripID == "" {
 			return usageError("%s create requires --trip", spec.Plural)
 		}
-		payload, err := buildPayload(fs, spec.Fields)
+		payload, err := buildPayload(fs, spec.Fields, "trip", "in")
 		if err != nil {
 			return err
 		}
@@ -1475,7 +1493,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		if err != nil {
 			return err
 		}
-		payload, err := buildPayload(fs, append(spec.Fields, "update_trip"))
+		payload, err := buildPayload(fs, append(spec.Fields, "update_trip"), "trip", "in")
 		if err != nil {
 			return err
 		}
@@ -1738,6 +1756,9 @@ func (a *app) documents(ctx context.Context, args []string) error {
 			return err
 		}
 		if file := fs.String("receipt-file"); file != "" {
+			if err := validateFlags(fs, []string{"trip", "in", "parent", "receipt-file"}); err != nil {
+				return err
+			}
 			path := documentAttachPath(tripID, parentType, parentID)
 			payload, err := loadReceipt(file, a.client.BaseURL, path)
 			if err != nil {
@@ -1749,7 +1770,7 @@ func (a *app) documents(ctx context.Context, args []string) error {
 			}
 			return a.render(output.Result{Data: resp.Data, Summary: "Document attached", Human: "Document attached. Remove the temporary receipt file.\n"})
 		}
-		payload, err := buildPayload(fs, documentFields)
+		payload, err := buildPayload(fs, documentFields, "trip", "in", "parent")
 		if err != nil {
 			return err
 		}
@@ -1799,7 +1820,10 @@ func (a *app) uploadDocument(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(fs.positionals) == 0 {
+	if err := validateFlags(fs, []string{"trip", "in", "parent", "file-type", "content-type", "filename", "title", "description", "receipt-file"}); err != nil {
+		return err
+	}
+	if len(fs.positionals) != 1 {
 		return usageError("documents upload requires a file path")
 	}
 	filePath := fs.positionals[0]
@@ -1908,7 +1932,10 @@ func (a *app) rawRequest(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(fs.positionals) < 2 {
+	if err := validateFlags(fs, []string{"query", "data", "set", "strict"}); err != nil {
+		return err
+	}
+	if len(fs.positionals) != 2 {
 		return usageError("request requires METHOD and PATH")
 	}
 	method := strings.ToUpper(fs.positionals[0])
@@ -1925,16 +1952,17 @@ func (a *app) rawRequest(ctx context.Context, args []string) error {
 		query.Add(key, value)
 	}
 	var body any
-	if raw := fs.String("data"); raw != "" {
-		if err := decodePayload(raw, &body); err != nil {
-			return fmt.Errorf("--data must be JSON: %w", err)
-		}
-	}
-	if body == nil && len(fs.All("set")) > 0 {
-		body, err = buildPayload(fs, nil)
+	if fs.Has("set") {
+		body, err = payloadFromFlags(fs, nil)
 		if err != nil {
 			return err
 		}
+	} else if fs.Has("data") {
+		raw := []byte(fs.String("data"))
+		if !json.Valid(raw) {
+			return usageError("--data must be JSON")
+		}
+		body = raw
 	}
 	resp, err := a.client.Request(ctx, method, path, query, body)
 	if err != nil {
@@ -2350,9 +2378,9 @@ func commandCatalog() []commandSpec {
 			Gotchas: []string{"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.", "Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1."},
 		},
 		resourceCommandSpec("hostings", "hosting", "Hotel and lodging plans", "tripsy hostings create --trip 42 --name 'Hotel Eden' --starts-at 2026-06-01T14:00:00Z"),
-		resourceCommandSpec("activities", "activity", "Scheduled or unscheduled trip activities", "tripsy activities create --trip 42 --name 'Colosseum Tour' --activity-type tour"),
+		resourceCommandSpec("activities", "activity", "Scheduled or unscheduled trip activities", "tripsy activities create --trip 42 --name 'Colosseum Tour' --activity-type tour --latitude 41.8902 --longitude 12.4922"),
 		resourceCommandSpec("transportations", "transportation", "Flights, trains, cars, and other transport", "tripsy transportations create --trip 42 --name 'Flight to Rome' --transportation-type airplane"),
-		resourceCommandSpec("expenses", "expense", "Trip expenses", "tripsy expenses create --trip 42 --title Dinner --price 78.5 --currency EUR"),
+		resourceCommandSpec("expenses", "expense", "Trip expenses", "tripsy expenses create --trip 42 --title Dinner --price 78.5 --currency EUR --date 2026-06-03"),
 		{
 			Name:        "categories",
 			Usage:       "tripsy categories <list|show|create|update|replace|delete>",
@@ -2434,7 +2462,7 @@ func commandCatalog() []commandSpec {
 		},
 		{
 			Name:     "request",
-			Usage:    "tripsy request METHOD PATH [--query key=value] [--data JSON]",
+			Usage:    "tripsy request METHOD PATH [--query key=value] [--data JSON] [--set key=value]",
 			Summary:  "Make a raw Tripsy API request for endpoints not yet wrapped by a friendly command.",
 			Examples: []string{"tripsy request GET /v1/me", "tripsy request PATCH /v1/me --data '{\"timezone\":\"Europe/Rome\"}'"},
 		},
@@ -2460,6 +2488,10 @@ func commandCatalog() []commandSpec {
 }
 
 func resourceCommandSpec(plural, singular, summary, createExample string) commandSpec {
+	updateArgs := "--notes 'Updated notes'"
+	if plural == "expenses" {
+		updateArgs = "--price 82"
+	}
 	gotchas := []string{fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural)}
 	if plural == "transportations" {
 		gotchas = append(gotchas, api.TransportationTypeGuidance)
@@ -2472,13 +2504,14 @@ func resourceCommandSpec(plural, singular, summary, createExample string) comman
 		Examples: []string{
 			fmt.Sprintf("tripsy %s list --trip 42", plural),
 			createExample,
-			fmt.Sprintf("tripsy %s update --trip 42 <id> --set notes='Updated notes'", plural),
+			fmt.Sprintf("tripsy %s update --trip 42 <id> %s", plural, updateArgs),
 		},
 		Gotchas: gotchas,
 	}
 }
 
 func findCommand(name string) (commandSpec, bool) {
+	name = cmp.Or(commandAliases[name], name)
 	for _, command := range commandCatalog() {
 		if command.Name == name {
 			return command, true

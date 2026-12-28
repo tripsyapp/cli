@@ -19,9 +19,12 @@ import (
 
 func TestRegisterMCPHTTPHandlersAddsExactRootAlias(t *testing.T) {
 	mux := http.NewServeMux()
-	paths := registerMCPHTTPHandlers(mux, "/mcp", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	paths, err := registerMCPHTTPHandlers(mux, "mcp", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	wantPaths := []string{"/mcp", "/"}
 	if len(paths) != len(wantPaths) {
@@ -50,12 +53,30 @@ func TestRegisterMCPHTTPHandlersAddsExactRootAlias(t *testing.T) {
 
 func TestRegisterMCPHTTPHandlersDoesNotDuplicateRoot(t *testing.T) {
 	mux := http.NewServeMux()
-	paths := registerMCPHTTPHandlers(mux, "/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	paths, err := registerMCPHTTPHandlers(mux, "/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(paths) != 1 || paths[0] != "/" {
 		t.Fatalf("registered paths = %v, want [/]", paths)
+	}
+}
+
+func TestRegisterMCPHTTPHandlersRejectsInvalidPaths(t *testing.T) {
+	for _, endpoint := range []string{
+		"healthz", "/%68ealthz", "/.well-known/openai-apps-challenge", "/.well-known/oauth-protected-resource",
+		"/{route}", "/{$}", "/{broken", "/%2F", "/bad%zz", "//mcp", "/a/../mcp", "/with space", "/mcp?query", "/mcp#fragment",
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/healthz", healthz)
+		mux.HandleFunc("GET /.well-known/openai-apps-challenge", openAIAppsChallenge)
+		mux.Handle("/.well-known/oauth-protected-resource", http.NotFoundHandler())
+		if _, err := registerMCPHTTPHandlers(mux, endpoint, http.NotFoundHandler()); err == nil || !strings.Contains(err.Error(), "--http-path") {
+			t.Errorf("path %q: expected an --http-path error, got %v", endpoint, err)
+		}
 	}
 }
 
@@ -113,6 +134,8 @@ func TestRedirectBrowserToMCPDocumentationPreservesMachineRequests(t *testing.T)
 		{name: "authenticated browser GET", method: http.MethodGet, path: "/", accept: "text/html", authorization: "Bearer token"},
 		{name: "generic client", method: http.MethodGet, path: "/", accept: "*/*"},
 		{name: "HTML explicitly rejected", method: http.MethodGet, path: "/", accept: "text/html;q=0, text/event-stream"},
+		{name: "HTML quality NaN", method: http.MethodGet, path: "/", accept: "text/html;q=NaN"},
+		{name: "HTML quality above one", method: http.MethodGet, path: "/", accept: "text/html;q=1.1"},
 	}
 
 	for _, tt := range tests {
@@ -202,7 +225,9 @@ func TestStreamableHTTPContentTypeValidation(t *testing.T) {
 		return &auth.TokenInfo{UserID: "test-user", Expiration: time.Now().Add(time.Hour)}, nil
 	}
 	mux := http.NewServeMux()
-	registerMCPHTTPHandlers(mux, "/mcp", requireMCPBearerToken(handler, verifier, nil))
+	if _, err := registerMCPHTTPHandlers(mux, "/mcp", requireMCPBearerToken(handler, verifier, nil)); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name        string

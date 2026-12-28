@@ -20,23 +20,24 @@ func TestTransportationTypesMatchIOSModel(t *testing.T) {
 
 func TestTransportationWritesAcceptSupportedTypes(t *testing.T) {
 	client := NewClient("https://api.test", "test-token")
-	var want string
+	var writes []any
 	client.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		var fields map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		if fields["transportation_type"] != want {
-			t.Fatalf("transportation_type = %v, want %s", fields["transportation_type"], want)
-		}
+		writes = append(writes, fields["transportation_type"])
 		return jsonResponse(http.StatusOK, fields), nil
 	})}
 	methods := []string{"POST", "PATCH", "PUT"}
 	for i, slug := range TransportationTypes() {
-		want = slug
+		writes = nil
 		method := methods[i%len(methods)]
 		if _, err := client.Request(context.Background(), method, "/v1/trip/42/transportation/7", nil, map[string]any{"transportation_type": slug}); err != nil {
 			t.Fatalf("%s %s: %v", method, slug, err)
+		}
+		if len(writes) != 1 || writes[0] != slug {
+			t.Fatalf("%s: expected one write of %q, got %v", method, slug, writes)
 		}
 	}
 }

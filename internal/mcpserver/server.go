@@ -290,12 +290,16 @@ func toolDescription(name, description string, annotations *mcp.ToolAnnotations)
 	return description + " Safety: " + strings.Join(reasons, " ")
 }
 
-func (s *service) do(ctx context.Context, req *mcp.CallToolRequest, method, path string, query url.Values, body any, summary string) (any, error) {
+func (s *service) request(ctx context.Context, req *mcp.CallToolRequest, method, path string, query url.Values, body any) (*api.Response, error) {
 	client := s.clientForRequest(req)
 	if err := requireToken(client); err != nil {
 		return nil, err
 	}
-	resp, err := client.Request(ctx, method, path, query, body)
+	return client.Request(ctx, method, path, query, body)
+}
+
+func (s *service) do(ctx context.Context, req *mcp.CallToolRequest, method, path string, query url.Values, body any, summary string) (any, error) {
+	resp, err := s.request(ctx, req, method, path, query, body)
 	if err != nil {
 		return nil, err
 	}

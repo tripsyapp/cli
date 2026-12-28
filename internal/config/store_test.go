@@ -9,6 +9,7 @@ import (
 
 type fakeSecretStore struct {
 	values map[string]string
+	reads  int
 }
 
 func (f *fakeSecretStore) Name() string {
@@ -16,6 +17,7 @@ func (f *fakeSecretStore) Name() string {
 }
 
 func (f *fakeSecretStore) Get(service, account string) (string, error) {
+	f.reads++
 	value, ok := f.values[service+"/"+account]
 	if !ok {
 		return "", errSecretNotFound
@@ -68,10 +70,13 @@ func TestCredentialsRoundTrip(t *testing.T) {
 func TestSaveCredentialsRepairsFilePermissions(t *testing.T) {
 	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
 	store := NewStore(t.TempDir())
-	if err := os.MkdirAll(store.Dir, 0o777); err != nil {
+	if err := os.WriteFile(store.CredentialsPath(), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store.CredentialsPath(), []byte("{}\n"), 0o666); err != nil {
+	if err := os.Chmod(store.Dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(store.CredentialsPath(), 0o640); err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,10 +125,10 @@ func TestKeychainBackendStoresTokenOutsideCredentialsFile(t *testing.T) {
 }
 
 func TestLoadNonSecretCredentialsDoesNotReadStoredToken(t *testing.T) {
-	secrets := &fakeSecretStore{values: map[string]string{
-		tokenService + "/" + tokenAccount: "secret-token",
-	}}
+	secrets := &fakeSecretStore{values: map[string]string{}}
 	store := &Store{Dir: t.TempDir(), AuthBackend: "keychain", secrets: secrets}
+	key := tokenService + "/" + store.account("https://example.com")
+	secrets.values[key] = "secret-token"
 	if err := store.saveFileCredentials(Credentials{Token: "legacy-token", BaseURL: "https://example.com"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +143,8 @@ func TestLoadNonSecretCredentialsDoesNotReadStoredToken(t *testing.T) {
 	if out.BaseURL != "https://example.com" {
 		t.Fatalf("BaseURL = %q, want https://example.com", out.BaseURL)
 	}
-	if got := secrets.values[tokenService+"/"+tokenAccount]; got != "secret-token" {
-		t.Fatalf("keychain token = %q, want untouched secret-token", got)
+	if secrets.reads != 0 || secrets.values[key] != "secret-token" {
+		t.Fatal("non-secret load accessed the keychain")
 	}
 }
 

@@ -22,9 +22,9 @@ func TestFavoriteGuestsList(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Query().Get("page") == "2" {
-					_, _ = w.Write([]byte(`{"count":2,"next":null,"results":[{"id":92,"favorite_user":{"id":8,"name":"Pending Guest","email":"pending@example.com"},"pending":true}]}`))
+					_, _ = w.Write([]byte(`{"count":2,"next":null,"results":[{"id":92,"favorite_user":{"id":8,"name":"Lee","email":"lee@example.com"},"pending":true}]}`))
 				} else {
-					_, _ = w.Write([]byte(`{"count":2,"next":"/v1/guests/favorites?page=2","results":[{"id":91,"favorite_user":{"id":7,"name":"Confirmed Guest","email":"confirmed@example.com"},"pending":false}]}`))
+					_, _ = w.Write([]byte(`{"count":2,"next":"/v1/guests/favorites?page=2","results":[{"id":91,"favorite_user":{"id":7,"name":"Maya","email":"maya@example.com"},"pending":false}]}`))
 				}
 			})
 			defer cleanup()
@@ -40,7 +40,7 @@ func TestFavoriteGuestsList(t *testing.T) {
 			}
 			text := a.stdout.(*bytes.Buffer).String()
 			if human {
-				for _, want := range []string{"7  Confirmed Guest", "confirmed", "8  Pending Guest", "pending"} {
+				for _, want := range []string{"7  Maya  maya@example.com  confirmed\n", "8  Lee  lee@example.com  pending\n"} {
 					if !strings.Contains(text, want) {
 						t.Errorf("output missing %s: %s", want, text)
 					}

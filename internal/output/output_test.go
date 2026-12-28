@@ -3,7 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
-	"strings"
+	"reflect"
 	"testing"
 )
 
@@ -20,30 +20,31 @@ func TestRenderJSONEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var envelope Envelope
+	var envelope map[string]any
 	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if !envelope.OK {
-		t.Fatal("OK = false, want true")
+	want := map[string]any{
+		"ok":          true,
+		"data":        map[string]any{"id": float64(42)},
+		"summary":     "created",
+		"breadcrumbs": []any{map[string]any{"action": "show", "cmd": "tripsy trips show 42"}},
 	}
-	if envelope.Summary != "created" {
-		t.Fatalf("Summary = %q, want created", envelope.Summary)
-	}
-	if len(envelope.Breadcrumbs) != 1 || envelope.Breadcrumbs[0].Action != "show" {
-		t.Fatalf("Breadcrumbs = %#v, want show breadcrumb", envelope.Breadcrumbs)
+	if !reflect.DeepEqual(envelope, want) {
+		t.Fatalf("envelope = %v, want %v", envelope, want)
 	}
 }
 
 func TestRenderQuietWritesRawData(t *testing.T) {
 	var out bytes.Buffer
-	if err := Render(&out, Options{Quiet: true}, Result{Data: map[string]any{"ok": true}, Summary: "ignored"}); err != nil {
+	if err := Render(&out, Options{Quiet: true}, Result{Data: map[string]any{"id": 42}, Summary: "ignored"}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), `"summary"`) {
-		t.Fatalf("quiet output should not include envelope summary: %s", out.String())
+	var data map[string]any
+	if err := json.Unmarshal(out.Bytes(), &data); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"ok": true`) {
+	if len(data) != 1 || data["id"] != float64(42) {
 		t.Fatalf("quiet output = %s, want raw data", out.String())
 	}
 }
@@ -64,15 +65,12 @@ func TestRenderErrorJSONEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var envelope ErrorEnvelope
+	var envelope map[string]any
 	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.OK {
-		t.Fatal("OK = true, want false")
-	}
-	if envelope.Error != "bad token" {
-		t.Fatalf("Error = %q, want bad token", envelope.Error)
+	if len(envelope) != 2 || envelope["ok"] != false || envelope["error"] != "bad token" {
+		t.Fatalf("unexpected error envelope: %v", envelope)
 	}
 }
 

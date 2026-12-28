@@ -39,14 +39,13 @@ func TestTerminalListFields(t *testing.T) {
 		{"quiet", activityResource, output.Options{IsTerminal: true, Quiet: true}, "list", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
 				if q.Get("fields") != tt.fields || q.Get("fields!") != tt.exclude {
 					t.Errorf("unexpected fields in %s, want fields=%q fields!=%q", r.URL, tt.fields, tt.exclude)
 				}
 				io.WriteString(w, `{"results":[]}`)
 			})
-			defer cleanup()
 			a.out = tt.out
 			if err := a.resource(t.Context(), tt.spec, append(strings.Fields(tt.args), "--trip", "42")); err != nil {
 				t.Fatal(err)

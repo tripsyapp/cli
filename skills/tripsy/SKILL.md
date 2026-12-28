@@ -389,7 +389,7 @@ tripsy transportations show --trip TRIP_ID TRANSPORTATION_ID --json
 tripsy transportations create --trip TRIP_ID --name "Flight to Rome" --transportation-type airplane --departure-description JFK --departure-at 2026-05-31T22:30:00Z --departure-timezone America/New_York --departure-latitude 40.6413 --departure-longitude -73.7781 --arrival-description FCO --arrival-at 2026-06-01T10:30:00Z --arrival-timezone Europe/Rome --arrival-latitude 41.8003 --arrival-longitude 12.2389 --json
 ```
 
-Useful transportation fields: `transportation_type`, `departure_description`, `departure_at`, `departure_timezone`, `departure_address`, `departure_longitude`, `departure_latitude`, `arrival_description`, `arrival_at`, `arrival_timezone`, `arrival_address`, `arrival_longitude`, `arrival_latitude`, `company`, `seat_number`, `seat_class`, `transport_number`, `provider_reservation_code`, `terminal`, `gate`, `price`, `currency`, and `assigned_users`.
+Useful transportation fields: `transportation_type`, `departure_description`, `departure_at`, `departure_timezone`, `departure_address`, `departure_longitude`, `departure_latitude`, `arrival_description`, `arrival_at`, `arrival_timezone`, `arrival_address`, `arrival_longitude`, `arrival_latitude`, `company`, `seat_number`, `seat_class`, `transport_number`, `provider_reservation_code`, `departure_terminal`, `departure_gate`, `arrival_terminal`, `arrival_gate`, `price`, `currency`, and `assigned_users`.
 
 Use `provider_reservation_code` for provider-issued transportation reservation, confirmation, or booking codes. Keep `transport_number` for the flight, train, bus, or service number.
 
@@ -530,7 +530,7 @@ tripsy request GET /v1/trips --query fields=id,name --json
 tripsy request PATCH /v1/me --data '{"timezone":"Europe/Rome"}' --json
 ```
 
-For request bodies, use `--data` with a JSON object or repeated `--set key=value`.
+For request bodies, use `--data` with a JSON value or repeat `--set key=value`. When combining them, supply a JSON object with `--data`. Each `--set` replaces the named top-level field.
 
 ## Installation
 

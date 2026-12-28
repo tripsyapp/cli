@@ -60,6 +60,7 @@ func TestGuestToolAuthenticationAndAPIErrors(t *testing.T) {
 			session, cleanup := connectTestSession(t, tt.token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tt.token == "" || r.Method != "GET" || r.URL.Path != "/v1/me" {
 					t.Error("unexpected request")
+					return
 				}
 				w.WriteHeader(tt.status)
 				_, _ = w.Write([]byte(tt.body))

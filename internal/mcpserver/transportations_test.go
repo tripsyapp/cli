@@ -90,9 +90,11 @@ func TestTransportationToolsAcceptSupportedTypesAndPartialUpdates(t *testing.T) 
 			if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
 				t.Error(err)
 			}
-			if _, present := fields["transportation_type"]; want == "" && present {
-				t.Error("partial update overwrote transportation_type")
-			} else if want != "" && fields["transportation_type"] != want {
+			if want == "" {
+				if !reflect.DeepEqual(fields, map[string]any{"notes": "Keep existing type"}) {
+					t.Errorf("partial update = %#v, want only notes", fields)
+				}
+			} else if fields["transportation_type"] != want {
 				t.Errorf("type = %v, want %s", fields["transportation_type"], want)
 			}
 		}
