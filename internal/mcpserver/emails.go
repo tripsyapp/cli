@@ -133,13 +133,17 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in em
 	if strings.TrimSpace(selector.Filename) == "" || strings.TrimSpace(selector.MailContentType) == "" {
 		return nil, nil, clientError("attachment_only requires filename and mail_content_type")
 	}
+	return s.readEmailAttachment(ctx, req, path, in.ID, selector)
+}
+
+func (s *service) readEmailAttachment(ctx context.Context, req *mcp.CallToolRequest, path, requested string, selector emailAttachmentSelector) (*mcp.CallToolResult, any, error) {
 	// Only the email has a retrieval endpoint. Never use the filename as a path.
 	resp, err := s.request(ctx, req, "GET", path, nil, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	email, _ := resp.Data.(map[string]any)
-	id, err := verifiedEmailID(email, in.ID)
+	id, err := verifiedEmailID(email, requested)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -153,18 +157,34 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in em
 
 func (selector emailAttachmentSelector) selectFile(email map[string]any) (map[string]any, error) {
 	files, _ := email["attachments"].([]any)
+	// Only the inbox supports selecting by type without a filename.
+	byType := selector.Filename == ""
 	var match map[string]any
 	for _, item := range files {
 		file, _ := item.(map[string]any)
-		if file["filename"] != selector.Filename {
+		if byType {
+			mimeType, ok := file["mail_content_type"].(string)
+			if !ok || !validInboxAttachmentType(mimeType) {
+				return nil, clientError("invalid attachment metadata")
+			}
+			if mimeType != selector.MailContentType {
+				continue
+			}
+		} else if file["filename"] != selector.Filename {
 			continue
 		}
 		if match != nil {
+			if byType {
+				return nil, clientError("multiple attachments have that MIME type")
+			}
 			return nil, clientError("multiple attachments have that filename")
 		}
 		match = file
 	}
 	if match == nil || match["mail_content_type"] != selector.MailContentType {
+		if byType {
+			return nil, clientError("no attachment with that MIME type")
+		}
 		return nil, clientError("no attachment with that filename and MIME type")
 	}
 	payload, ok := match["payload"].(string)
@@ -172,7 +192,14 @@ func (selector emailAttachmentSelector) selectFile(email map[string]any) (map[st
 		return nil, clientError("attachment payload unavailable")
 	}
 	// Keep the original transfer encoding and only the selected file's metadata.
-	out := map[string]any{"filename": selector.Filename, "mail_content_type": selector.MailContentType, "payload": payload}
+	out := map[string]any{"mail_content_type": selector.MailContentType, "payload": payload}
+	if match["filename"] != nil {
+		name, ok := match["filename"].(string)
+		if !ok {
+			return nil, clientError("invalid attachment filename")
+		}
+		out["filename"] = name
+	}
 	if id := identityField(match, "id"); id != "" {
 		out["id"] = id
 	}
