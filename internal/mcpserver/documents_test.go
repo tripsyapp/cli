@@ -366,3 +366,107 @@ func TestInlineDocumentPreparationFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentSummaries(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	tools, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := findTool(tools.Tools, "tripsy_documents_list")
+	if list == nil || !list.Annotations.ReadOnlyHint || !strings.Contains(toolSchemaString(t, list), "summary_only") {
+		t.Fatal("document list missing summary option")
+	}
+	setHandler(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/trip/12/documents" || r.URL.Query().Has("summary_only") || r.Header.Get("Authorization") != "Token test-token" {
+			t.Error("invalid API request")
+		}
+		if r.URL.Query().Get("page") == "2" {
+			io.WriteString(w, `{"results":[{"id":"58","title":{"temp_read_url":"private-upstream-detail"},"file_type":["private-upstream-detail"],"hostings":[]}]}`)
+			return
+		}
+		io.WriteString(w, `{"count":99,"next":"/v2/trip/12/documents?page=2","extra":"private-upstream-detail","results":[{
+            "id":9007199254740993,"title":"Rail ticket","file_type":"application/pdf",
+            "temp_read_url":"private-upstream-detail","owner":{"id":42},
+            "activities":[{"id":13,"notes":"private-upstream-detail"},{"id":"14"}],
+            "hostings":[{"id":"15"}],"transportations":[{"id":9007199254740995}]}]}`)
+	})
+	input := map[string]any{"trip_id": "12", "summary_only": true}
+	res := callTool(t, session, "tripsy_documents_list", input)
+	assertNoInternalDetails(t, res)
+	if res.IsError {
+		t.Fatal(toolText(res))
+	}
+	var want map[string]any
+	decoder := json.NewDecoder(strings.NewReader(`{"count":2,"results":[
+        {"id":"9007199254740993","title":"Rail ticket","file_type":"application/pdf",
+        "activity_ids":["13","14"],"hosting_ids":["15"],"transportation_ids":["9007199254740995"]},
+        {"id":"58"}]}`))
+	decoder.UseNumber()
+	if err := decoder.Decode(&want); err != nil {
+		t.Fatal(err)
+	}
+	if got := structuredMap(t, res)["data"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected summary %#v", got)
+	}
+	input["summary_only"] = false
+	full := callTool(t, session, "tripsy_documents_list", input)
+	if full.IsError || !strings.Contains(toolText(full), "temp_read_url") {
+		t.Fatal("missing full list")
+	}
+}
+
+func TestDocumentSummaryScope(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for _, parent := range []string{"activity", "hosting", "transportation"} {
+		setHandler(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v2/trip/12/"+parent+"/34/documents" {
+				t.Error("incorrect scope")
+			}
+			io.WriteString(w, `{"results":[{"id":56,"url":"private-upstream-detail","description":"private-upstream-detail"}]}`)
+		})
+		res := callTool(t, session, "tripsy_documents_list", map[string]any{"trip_id": "12", "parent_type": parent, "parent_id": "34", "summary_only": true})
+		assertNoInternalDetails(t, res)
+		if res.IsError {
+			t.Fatal(toolText(res))
+		}
+		rows := structuredMap(t, res)["data"].(map[string]any)["results"]
+		if !reflect.DeepEqual(rows, []any{map[string]any{"id": "56", parent + "_ids": []any{"34"}}}) {
+			t.Fatal("missing explicit child scope")
+		}
+	}
+}
+
+func TestDocumentSummaryErrors(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for name, body := range map[string]string{
+		"missing results":  `{"temp_read_url":"private-upstream-detail"}`,
+		"object ID":        `{"results":[{"id":{"value":"private-upstream-detail"}}]}`,
+		"invalid ID":       `{"results":[{"id":"private-upstream-detail"}]}`,
+		"broken relations": `{"results":[{"id":1,"activities":"private-upstream-detail"}]}`,
+		"broken parent":    `{"results":[{"id":1,"activities":[{"id":"private-upstream-detail"}]}]}`,
+		"forbidden":        privateDetail,
+		"dropped":          `{"results":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "2" {
+					io.WriteString(w, `{"results":[{"id":42,"title":"private-upstream-detail"}],"next":"/v2/trip/12/documents?page=2"}`)
+					return
+				}
+				if name == "forbidden" {
+					w.WriteHeader(http.StatusForbidden)
+				}
+				if name == "dropped" {
+					w.Header().Set("Content-Length", "512")
+				}
+				io.WriteString(w, body)
+			})
+			res := callTool(t, session, "tripsy_documents_list", map[string]any{"trip_id": "12", "summary_only": true})
+			assertNoInternalDetails(t, res)
+			if !res.IsError || res.StructuredContent != nil {
+				t.Error("expected failure without partial results")
+			}
+		})
+	}
+}
