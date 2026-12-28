@@ -160,6 +160,8 @@ Run `tripsy activities list --trip 42 --details` to review each stop in the same
 Run `tripsy trips list --details` or `tripsy trips following --details` to review trip descriptions and other v2 list fields in the terminal. Each command makes one request per page plus one profile lookup. Use `--fields name,description` to limit the display. For v1-only fields such as `collaborators_count`, use `tripsy trips show <id>`. Deleted lists still show only IDs. JSON, quiet and piped output stay unchanged.
 
 
+Run `tripsy categories list --details` to review visible custom categories and their owner IDs in one terminal view. Use `--fields name,owner` to limit the display. JSON, quiet and piped output stay unchanged.
+
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 
 For optional document recovery, add `--receipt-file PATH` to `documents upload`. If attachment fails after upload, the CLI writes a temporary private receipt to a new file. Keep the file private. Check the destination before retrying `documents attach` with the same trip, parent and receipt file. Remove it after success or expiry.
