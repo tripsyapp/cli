@@ -270,6 +270,9 @@ func parseRootFlags(args []string) (rootOptions, []string, error) {
 				opts.ConfigDir = value
 			case "--token":
 				if len(remaining) >= 3 && slices.Equal(remaining[:3], []string{"auth", "token", "set"}) {
+					if !inline && strings.HasPrefix(value, "-") {
+						return opts, nil, usageError("--token requires a value")
+					}
 					remaining = append(remaining, "--token="+value)
 				} else {
 					opts.Token = value
@@ -908,7 +911,7 @@ func (a *app) authToken(args []string) error {
 		if token == "" && len(fs.positionals) > 0 {
 			token = fs.positionals[0]
 		}
-		if token == "" {
+		if strings.TrimSpace(token) == "" {
 			return usageError("auth token set requires a token")
 		}
 		if err := a.store.SaveCredentials(config.Credentials{Token: token, BaseURL: savedBaseURL(a.client.BaseURL)}); err != nil {

@@ -168,16 +168,45 @@ func TestAuthTokenSetFlag(t *testing.T) {
 	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
 	t.Setenv("TRIPSY_API_BASE", "")
 	t.Setenv("TRIPSY_TOKEN", "ambient")
-	for _, flags := range [][]string{{"--token", "example"}, {"--token=example"}} {
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--token", "example"}, "example"},
+		{[]string{"--token=example"}, "example"},
+		{[]string{"--token=-example"}, "-example"},
+	} {
 		dir := t.TempDir()
 		var out bytes.Buffer
-		args := append([]string{"--config-dir", dir, "auth", "token", "set"}, flags...)
+		args := append([]string{"--config-dir", dir, "auth", "token", "set"}, tc.flags...)
 		if code := Run(args, nil, &out, &out); code != 0 || strings.Contains(out.String(), "example") {
 			t.Fatal("token set failed or revealed the token")
 		}
 		creds, err := config.NewStore(dir).LoadForAPI("", api.DefaultBaseURL, false)
-		if err != nil || creds.Token != "example" {
+		if err != nil || creds.Token != tc.want {
 			t.Fatal("explicit token was not saved")
 		}
+	}
+}
+
+func TestInvalidTokenSetPreservesCredential(t *testing.T) {
+	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
+	t.Setenv("TRIPSY_API_BASE", "")
+	t.Setenv("TRIPSY_TOKEN", "")
+	for _, flags := range [][]string{{"--token", "--help"}, {"--token", "--json"}, {"--token", "-v"}, {"--token=  "}, {"  "}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			store := config.NewStore(dir)
+			if err := store.SaveCredentials(config.Credentials{Token: "previous"}); err != nil {
+				t.Fatal(err)
+			}
+			args := append([]string{"--config-dir", dir, "auth", "token", "set"}, flags...)
+			var out bytes.Buffer
+			code := Run(args, nil, &out, &out)
+			creds, err := store.LoadForAPI("", api.DefaultBaseURL, false)
+			if code != 2 || err != nil || creds.Token != "previous" || strings.Contains(out.String(), "previous") {
+				t.Errorf("invalid token set: exit %d, existing credential preserved: %t", code, creds.Token == "previous")
+			}
+		})
 	}
 }
