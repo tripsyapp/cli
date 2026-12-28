@@ -250,6 +250,10 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 	if res.StatusCode != http.StatusOK || !prepared.Load() {
 		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
 	}
+	reply, err := io.ReadAll(res.Body)
+	if err != nil || !strings.Contains(string(reply), "Tripsy API returned HTTP 422") || strings.Contains(string(reply), "test stops before uploading bytes") {
+		t.Errorf("unexpected upload preparation error response (read error: %v)", err)
+	}
 }
 
 func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httptest.Server {
@@ -293,4 +297,48 @@ func (transport *switchableBearerTransport) RoundTrip(req *http.Request) (*http.
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestMCPAuthenticationErrorDisclosure(t *testing.T) {
+	const private = "private-upstream-detail"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, private, http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+	failure := func(cause error) auth.TokenVerifier {
+		return func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+			return nil, fmt.Errorf("%s: %w", private, cause)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		verify auth.TokenVerifier
+		status int
+		body   string
+	}{
+		{"Tripsy", mcpserver.BearerTokenVerifier(upstream.URL), 500, "token verification failed"},
+		{"OAuth", mcpserver.HostedTokenVerifier(upstream.URL, upstream.URL), 500, "token verification failed"},
+		{"transport", failure(io.ErrUnexpectedEOF), 500, "token verification failed"},
+		{"rejected", failure(auth.ErrInvalidToken), 401, "invalid token"},
+		{"protocol", failure(auth.ErrOAuth), 400, "oauth error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := requireMCPBearerToken(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Fatal("verification failure reached MCP handler")
+			}), tt.verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			req.Header.Set("Authorization", "Bearer example")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != tt.status || strings.TrimSpace(w.Body.String()) != tt.body || strings.Contains(fmt.Sprint(w.Header()), private) {
+				t.Fatalf("unexpected response: %d %v %q", w.Code, w.Header(), w.Body.String())
+			}
+			if tt.status == 401 {
+				challenge := w.Header().Get("WWW-Authenticate")
+				if !strings.Contains(challenge, "invalid_token") || !strings.Contains(challenge, testResourceMetadataURL) {
+					t.Fatalf("missing bearer challenge: %s", challenge)
+				}
+			}
+		})
+	}
 }

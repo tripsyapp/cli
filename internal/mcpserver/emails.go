@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,7 +21,7 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in at
 		return nil, nil, err
 	}
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", path+"/"+apiPathSegment(in.ID), nil, nil, "Attached booking email"))
 }
