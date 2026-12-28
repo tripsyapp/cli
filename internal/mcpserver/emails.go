@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -125,7 +126,7 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in em
 	}
 	path += "/" + apiPathSegment(in.ID)
 	if !in.AttachmentOnly.provided {
-		return s.readEmail(ctx, req, path, "Attached booking email", in.emailShowOptions)
+		return s.readEmail(ctx, req, path, in.ID, "Attached booking email", in.emailShowOptions)
 	}
 	if in.OmitAttachmentPayloads {
 		return nil, nil, clientError("choose either attachment_only or omit_attachment_payloads")
@@ -140,9 +141,9 @@ func (s *service) emailShow(ctx context.Context, req *mcp.CallToolRequest, in em
 		return nil, nil, err
 	}
 	email, _ := resp.Data.(map[string]any)
-	id := identityField(email, "id")
-	if id != strings.TrimSpace(in.ID) {
-		return nil, nil, clientError("could not verify the requested email")
+	id, err := verifiedEmailID(email, in.ID)
+	if err != nil {
+		return nil, nil, err
 	}
 	file, err := selector.selectFile(email)
 	if err != nil {
@@ -188,9 +189,37 @@ func (selector emailAttachmentSelector) selectFile(email map[string]any) (map[st
 	return out, nil
 }
 
-func (s *service) readEmail(ctx context.Context, req *mcp.CallToolRequest, path, summary string, opts emailShowOptions) (*mcp.CallToolResult, any, error) {
+// Check the detail response before exposing any email content or attachment.
+func verifiedEmailID(email map[string]any, requested string) (string, error) {
+	const invalid clientError = "could not verify the requested email"
+	// A successful HTTP status can still wrap an error with a matching ID.
+	if email["detail"] != nil || email["error"] != nil || email["errors"] != nil || email["success"] == false {
+		return "", invalid
+	}
+	id := identityField(email, "id")
+	hasContent := email["content"] != nil || email["body"] != nil || email["body_html"] != nil
+	if id == "" || (!hasContent && email["subject"] == nil && email["attachments"] == nil) {
+		return "", invalid
+	}
+	requested = strings.TrimSpace(requested)
+	if id != requested {
+		// The API accepts decimal path IDs with leading zeroes. Opaque IDs must match exactly.
+		want, wantErr := strconv.ParseUint(requested, 10, 64)
+		got, gotErr := strconv.ParseUint(id, 10, 64)
+		if wantErr != nil || gotErr != nil || got != want {
+			return "", invalid
+		}
+	}
+	return id, nil
+}
+
+func (s *service) readEmail(ctx context.Context, req *mcp.CallToolRequest, path, requested, summary string, opts emailShowOptions) (*mcp.CallToolResult, any, error) {
 	resp, err := s.request(ctx, req, "GET", path, nil, nil)
 	if err != nil {
+		return nil, nil, err
+	}
+	email, _ := resp.Data.(map[string]any)
+	if _, err := verifiedEmailID(email, requested); err != nil {
 		return nil, nil, err
 	}
 	if opts.OmitAttachmentPayloads {
@@ -198,7 +227,6 @@ func (s *service) readEmail(ctx context.Context, req *mcp.CallToolRequest, path,
 		if err != nil {
 			return nil, nil, err
 		}
-		email, _ := resp.Data.(map[string]any)
 		for _, field := range []string{"content", "body", "body_html"} {
 			if text, ok := email[field].(string); ok {
 				entry[field] = text
