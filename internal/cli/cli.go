@@ -2084,7 +2084,12 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(results(resp.Data)), resource)})
+	items := results(resp.Data)
+	result := output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(items), resource)}
+	if resource == "documents" {
+		result.FormatHuman = func() string { return formatDocumentList(items, parent, id) }
+	}
+	return a.render(result)
 }
 
 func documentAttachPath(tripID, parentType, parentID string) string {
