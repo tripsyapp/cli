@@ -138,7 +138,7 @@ tripsy doctor --verbose
 
 When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
-Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings` and `transportations`. Explicit field filters still apply. JSON and piped output keep their existing format.
+Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings`, `transportations` and `expenses`. Use `tripsy expenses list --trip 42 --details` to see the owner and type of each expense. Explicit field filters still apply. JSON and piped output keep their existing format.
 
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 

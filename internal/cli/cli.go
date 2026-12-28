@@ -1400,7 +1400,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		query = spec.readResponseQuery(query)
 		// Terminal tables only need the displayed columns and the zones for local times.
 		human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
-		details := fs.Bool("details") && spec.ReadListPath != "" && !fs.Bool("deleted")
+		details := fs.Bool("details") && !fs.Bool("deleted")
 		explicitFields := fs.Has("fields") || fs.Has("fields-exclude") || fs.Has("without-fields")
 		if human && !details && len(spec.ListTimezones) > 0 && !query.Has("deleted") && !explicitFields {
 			query.Set("fields", api.JoinFields(slices.Concat(spec.Columns, spec.ListTimezones)))
@@ -2513,9 +2513,9 @@ func resourceCommandSpec(plural, singular, summary, createExample string) comman
 	if plural == "expenses" {
 		updateArgs = "--price 82"
 	}
-	gotchas := []string{fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural)}
-	if plural == "activities" || plural == "hostings" || plural == "transportations" {
-		gotchas = append(gotchas, "Use list --details to print each item in show format in the terminal, with one request per page.")
+	gotchas := []string{
+		fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural),
+		"Use list --details to print each item in show format in the terminal, with one request per page.",
 	}
 	if plural == "transportations" {
 		gotchas = append(gotchas, api.TransportationTypeGuidance)

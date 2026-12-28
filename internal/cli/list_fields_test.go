@@ -114,6 +114,24 @@ func TestTerminalListDetails(t *testing.T) {
 	}
 }
 
+func TestExpenseListDetails(t *testing.T) {
+	a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/trip/42/expenses" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		io.WriteString(w, `{"results":[{"id":1,"title":"Lunch","owner":7,"type":"meal"},{"id":2,"title":"Taxi","owner":8,"type":null}]}`)
+	})
+	a.out = output.Options{IsTerminal: true}
+	if err := a.resource(t.Context(), expenseResource, []string{"list", "--details", "--trip", "42"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "Expense\n  id: 1\n  title: Lunch\n  owner: 7\n  type: meal\n" +
+		"Expense\n  id: 2\n  title: Taxi\n  owner: 8\n  type: null\n"
+	if got := a.stdout.(*bytes.Buffer).String(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestListDetailsNoPartialOutput(t *testing.T) {
 	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("page") == "2" {
@@ -169,15 +187,26 @@ func BenchmarkTerminalActivityList(b *testing.B) {
 
 // Compare reviewing all twelve stops in show format over a 50 ms link.
 func BenchmarkTerminalItineraryReview(b *testing.B) {
-	const list = "/v2/trip/42/activities/"
+	benchmarkTerminalReview(b, activityResource, func(i int) string {
+		return fmt.Sprintf(`{"id":%d,"name":"Stop %d","starts_at":"2026-06-03T09:00:00Z","timezone":"Europe/Rome","notes":"Arrive early","provider_reservation_code":"RES%d"}`, i, i, i)
+	})
+}
+
+func BenchmarkTerminalExpenseReview(b *testing.B) {
+	benchmarkTerminalReview(b, expenseResource, func(i int) string {
+		return fmt.Sprintf(`{"id":%d,"title":"Dinner","price":42.5,"currency":"EUR","date":"2026-06-03","owner":%d,"type":"meal"}`, i, 7+i%2)
+	})
+}
+
+func benchmarkTerminalReview(b *testing.B, spec resourceSpec, item func(int) string) {
 	rows := make(map[string]string)
 	var items []string
 	for i := 1; i <= 12; i++ {
-		row := fmt.Sprintf(`{"id":%d,"name":"Stop %d","starts_at":"2026-06-03T09:00:00Z","timezone":"Europe/Rome","notes":"Arrive early","provider_reservation_code":"RES%d"}`, i, i, i)
+		row := item(i)
 		items = append(items, row)
-		rows[fmt.Sprintf("/v2/trip/42/activity/%d/", i)] = row
+		rows[spec.formatReadDetailPath("42", fmt.Sprint(i))] = row
 	}
-	rows[list] = `{"results":[` + strings.Join(items, ",") + `]}`
+	rows[spec.formatReadListPath("42")] = `{"results":[` + strings.Join(items, ",") + `]}`
 	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := rows[r.URL.RequestURI()]
@@ -204,7 +233,7 @@ func BenchmarkTerminalItineraryReview(b *testing.B) {
 			}
 			for b.Loop() {
 				for _, args := range commands {
-					if err := a.resource(b.Context(), activityResource, args); err != nil {
+					if err := a.resource(b.Context(), spec, args); err != nil {
 						b.Fatal(err)
 					}
 				}
