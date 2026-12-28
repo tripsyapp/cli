@@ -396,16 +396,18 @@ func TestMCPAuthenticationErrorDisclosure(t *testing.T) {
 }
 
 // Cancel the HTTP context while the upstream operation is in progress.
-// A stateless list has no remaining reader. A write must still finish.
+// Typed reads can stop. Writes and raw requests keep their existing lifetimes.
 func TestStatelessDisconnect(t *testing.T) {
 	for _, version := range []string{"2025-11-25", "2026-07-28"} {
 		for _, tc := range []struct {
-			name, args string
-			write      bool
+			name, args, method string
+			cancelRead         bool
 		}{
-			{"tripsy_activities_list", `{"trip_id":"42"}`, false},
-			{"tripsy_trips_list", `{}`, false},
-			{"tripsy_me_update", `{"data":{"name":"Example"}}`, true},
+			{"tripsy_activities_list", `{"trip_id":"42"}`, "GET", true},
+			{"tripsy_trips_list", `{}`, "GET", true},
+			{"tripsy_emails_show", `{"id":"7","trip_id":"42"}`, "GET", true},
+			{"tripsy_me_update", `{"data":{"name":"Example"}}`, "PATCH", false},
+			{"tripsy_raw_request", `{"method":"GET","path":"/v1/trips/42"}`, "GET", false},
 		} {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				ctx, disconnect := context.WithCancel(testContext(t))
@@ -416,26 +418,32 @@ func TestStatelessDisconnect(t *testing.T) {
 						io.WriteString(w, `{"id":42}`)
 						return
 					}
-					if tc.write != (r.Method == http.MethodPatch) {
+					if tc.method != r.Method {
 						t.Errorf("unexpected upstream method %q", r.Method)
 					}
 					_, _ = io.Copy(io.Discard, r.Body)
+					if tc.name == "tripsy_emails_show" {
+						// Cancel while the API response body is streaming.
+						io.WriteString(w, `{"id":7,"attachments":[`)
+						w.(http.Flusher).Flush()
+					}
 					disconnect()
 					wait := 2 * time.Second
-					if tc.write {
+					if !tc.cancelRead {
 						wait = 50 * time.Millisecond
 					}
 					select {
 					case <-r.Context().Done():
-						completed <- !tc.write
+						completed <- tc.cancelRead
 					case <-time.After(wait):
 						_, _ = io.WriteString(w, `{"id":42}`)
-						completed <- tc.write
+						completed <- !tc.cancelRead
 					}
 				}))
 				defer apiServer.Close()
-				hosted := newDiscoveryTestServer(t, apiServer.URL, true)
-				defer hosted.Close()
+				server := mcpserver.NewWithClientOptions(api.NewClient(apiServer.URL, ""), config.NewStore(t.TempDir()), mcpserver.Options{})
+				handler := newMCPHTTPHandler(server, true, false, nil)
+				hosted := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiServer.URL), nil)
 				meta := ""
 				if version == "2026-07-28" {
 					meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}},`
@@ -449,7 +457,7 @@ func TestStatelessDisconnect(t *testing.T) {
 				req.Header.Set("Mcp-Method", "tools/call")
 				req.Header.Set("Mcp-Name", tc.name)
 				reply := httptest.NewRecorder()
-				hosted.Config.Handler.ServeHTTP(reply, req)
+				hosted.ServeHTTP(reply, req)
 				select {
 				case ok := <-completed:
 					if !ok {

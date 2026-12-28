@@ -305,6 +305,12 @@ func (s *service) request(ctx context.Context, req *mcp.CallToolRequest, method,
 	if err := requireToken(client); err != nil {
 		return nil, err
 	}
+	// Raw requests can target routes outside the typed read-only tools.
+	if method == http.MethodGet && req != nil && req.Params != nil && req.Params.Name != "tripsy_raw_request" {
+		var cancel context.CancelFunc
+		ctx, cancel = readContext(ctx)
+		defer cancel()
+	}
 	return client.Request(ctx, method, path, query, body)
 }
 
@@ -321,18 +327,18 @@ func (s *service) do(ctx context.Context, req *mcp.CallToolRequest, method, path
 
 type statelessRequestKey struct{}
 
-// CancelListsOnDisconnect is for stateless HTTP only. The SDK detaches tool
+// CancelReadsOnDisconnect is for stateless HTTP only. The SDK detaches tool
 // contexts from the POST. Its global PropagateRequestCancellation option
 // covers only the newer protocol and would interrupt writes. Preserve the
-// signal here so paginated reads can opt in on both protocol versions.
-func CancelListsOnDisconnect(next http.Handler) http.Handler {
+// signal here so typed reads can opt in on both protocol versions.
+func CancelReadsOnDisconnect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), statelessRequestKey{}, r.Context())
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func listContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func readContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	request, ok := ctx.Value(statelessRequestKey{}).(context.Context)
 	if !ok {
 		return ctx, func() {}
@@ -355,7 +361,7 @@ func (s *service) doAllPages(ctx context.Context, req *mcp.CallToolRequest, meth
 	}
 	if method == http.MethodGet {
 		var cancel context.CancelFunc
-		ctx, cancel = listContext(ctx)
+		ctx, cancel = readContext(ctx)
 		defer cancel()
 	}
 	resp, err := client.RequestAllPages(ctx, method, path, query, body)

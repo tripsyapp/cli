@@ -223,7 +223,7 @@ func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger 
 		MaxRequestBodyBytes: 16 << 20,
 	})
 	if stateless {
-		handler = mcpserver.CancelListsOnDisconnect(handler)
+		handler = mcpserver.CancelReadsOnDisconnect(handler)
 	}
 	return http.NewCrossOriginProtection().Handler(limitLargePosts(handler, 4))
 }
