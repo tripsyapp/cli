@@ -2143,6 +2143,9 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 		if err != nil {
 			return err
 		}
+		if resource == "emails" && a.out.IsTerminal && !a.out.JSON && !a.out.Quiet {
+			return writeBookingEmail(a.stdout, resp.Data)
+		}
 		return a.render(output.Result{Data: resp.Data, Summary: "Attached " + strings.TrimSuffix(resource, "s")})
 	}
 	if len(fs.positionals) != 0 {
