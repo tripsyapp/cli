@@ -2168,8 +2168,11 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	}
 	items := results(resp.Data)
 	result := output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(items), resource)}
-	if resource == "emails" {
+	switch resource {
+	case "emails":
 		result.FormatHuman = func() string { return formatBookingEmails(items) }
+	case "documents":
+		result.FormatHuman = func() string { return formatDocumentList(items, parent, id) }
 	}
 	return a.render(result)
 }

@@ -124,6 +124,8 @@ To check for recently updated bookings or documents, add `--updated-since 2026-0
 
 The API filters active records by update time and includes a two-day overlap. Earlier bookings can appear again, so deduplicate by ID. This filter does not use travel or email dates or report removals. Omit it for a full list of currently accessible records.
 
+In a terminal, `tripsy documents list --trip 42` shows document IDs, file types, linked itinerary IDs and titles. A dash means no linked item was reported. Check the exact parent before deleting. Use `list --json` for all metadata or `tripsy documents get ID` for a download URL. The CLI still downloads full records. Pipes, redirected files and `--quiet` keep all fields.
+
 Common examples:
 
 ```sh
