@@ -150,6 +150,8 @@ When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format f
 Use `tripsy trips index` to find a trip ID by name across all accessible active trips, including followed trips. It returns only IDs and names. Names can be blank or repeated. Check `tripsy trips show ID` if you need to distinguish matches before editing. For travel status and dates, use `tripsy trips list` or `tripsy trips following`.
 
 Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings`, `transportations` and `expenses`. Use `tripsy expenses list --trip 42 --details` to see the owner and type of each expense. Explicit field filters still apply. JSON and piped output keep their existing format.
+Run `tripsy trips list --details` or `tripsy trips following --details` to review trip descriptions and other v2 list fields in the terminal. Each command makes one request per page plus one profile lookup. Use `--fields name,description` to limit the display. For v1-only fields such as `collaborators_count`, use `tripsy trips show <id>`. Deleted lists still show only IDs. JSON, quiet and piped output stay unchanged.
+
 
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 

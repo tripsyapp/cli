@@ -1038,7 +1038,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 			FormatHuman: func() string { return formatTripIndex(results(index)) },
 		})
 	case "list", "ls":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
@@ -1065,11 +1065,11 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
 			FormatHuman: func() string {
-				return formatObjects("Trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+				return formatTripList("Trips", resp.Data, fs)
 			},
 		})
 	case "following", "friends":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
@@ -1096,7 +1096,7 @@ func (a *app) trips(ctx context.Context, args []string) error {
 				{Action: "transportations", Cmd: "tripsy transportations list --trip <id>"},
 			},
 			FormatHuman: func() string {
-				return formatObjects("Following trips", resp.Data, "id", "name", "starts_at", "ends_at", "timezone")
+				return formatTripList("Following trips", resp.Data, fs)
 			},
 		})
 	case "show", "get":
@@ -2486,6 +2486,8 @@ func commandCatalog() []commandSpec {
 				"tripsy trips index",
 				"tripsy trips list",
 				"tripsy trips following",
+				"tripsy trips list --details",
+				"tripsy trips following --details --fields name,description",
 				"tripsy trips list --deleted",
 				"tripsy trips create --name Italy --starts-at 2026-06-01 --ends-at 2026-06-15 --timezone Europe/Rome --cover-image-url 'https://images.unsplash.com/photo-1529260830199-42c24126f198?ixlib=rb-4.1.0'",
 				"tripsy trips update 42 --description 'Summer vacation'",
