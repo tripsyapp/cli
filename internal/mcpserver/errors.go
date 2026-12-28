@@ -27,13 +27,19 @@ func publicToolError(err error) error {
 	switch e := err.(type) {
 	case clientError:
 		return e
-	case *api.Error:
-		return fmt.Errorf("Tripsy API returned HTTP %d", e.StatusCode)
 	case api.TransportationTypeError:
 		return errors.New(api.TransportationTypeGuidance)
 	}
 	if errors.Is(err, api.ErrSubscriptionUpdate) {
 		return api.ErrSubscriptionUpdate
+	}
+	// Keep an explicit HTTP status even if the error also wraps a deadline.
+	var status *api.Error
+	if errors.As(err, &status) && status != nil {
+		return fmt.Errorf("Tripsy API returned HTTP %d", status.StatusCode)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("Tripsy request timed out. If you requested a change, check whether it was applied before retrying.")
 	}
 	return errors.New("Tripsy request failed")
 }
