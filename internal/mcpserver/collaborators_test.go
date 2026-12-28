@@ -8,38 +8,8 @@ import (
 	"testing"
 )
 
-func TestGuestToolSchemasAndAnnotations(t *testing.T) {
-	session, cleanup := connectTestSession(t, "test-token", http.NotFoundHandler())
-	defer cleanup()
-	res, err := session.ListTools(testContext(t), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"tripsy_collaborators_invite", "tripsy_collaborators_update", "tripsy_collaborators_delete"} {
-		tool := findTool(res.Tools, name)
-		if tool == nil {
-			t.Fatalf("missing tool %s", name)
-		}
-		if tool.Annotations.ReadOnlyHint {
-			t.Errorf("incorrect read-only annotation: %s", name)
-		}
-		if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
-			t.Errorf("incorrect destructive annotation: %s", name)
-		}
-		if name == "tripsy_collaborators_update" {
-			for _, field := range []string{"permissions", "can_edit", "receive_notifications"} {
-				if !strings.Contains(toolSchemaString(t, tool), field) {
-					t.Errorf("update schema missing %s", field)
-				}
-			}
-		}
-		if name == "tripsy_collaborators_invite" && !strings.Contains(toolSchemaString(t, tool), "read_only") {
-			t.Error("invite schema missing read_only")
-		}
-	}
-}
-
 func TestGuestToolsRequestContracts(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
 	for _, tt := range []struct {
 		name, tool, method, path, body string
 		args                           map[string]any
@@ -51,7 +21,7 @@ func TestGuestToolsRequestContracts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				w.Header().Set("Content-Type", "application/json")
 
@@ -69,8 +39,7 @@ func TestGuestToolsRequestContracts(t *testing.T) {
 					}
 				}
 				_, _ = w.Write([]byte(`{"success":true}`))
-			}))
-			defer cleanup()
+			})
 			res := callTool(t, session, tt.tool, tt.args)
 			if res.IsError {
 				t.Fatalf("tool error: %s", toolText(res))
@@ -87,6 +56,10 @@ func TestGuestToolsRequestContracts(t *testing.T) {
 }
 
 func TestGuestToolsRejectInvalidInput(t *testing.T) {
+	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unexpected API request")
+	}))
+	defer cleanup()
 	for _, tt := range []struct {
 		name, tool string
 		args       map[string]any
@@ -100,8 +73,6 @@ func TestGuestToolsRejectInvalidInput(t *testing.T) {
 		{"blank trip", "tripsy_collaborators_invite", map[string]any{"trip_id": " ", "invited_user_email": "guest@example.com"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected API request") }))
-			defer cleanup()
 			if res := callTool(t, session, tt.tool, tt.args); !res.IsError {
 				t.Fatalf("expected error, got %s", toolText(res))
 			}

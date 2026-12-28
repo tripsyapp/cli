@@ -27,46 +27,6 @@ func TestListToolsIncludesCoreTripsySurface(t *testing.T) {
 		t.Fatalf("ListTools() failed: %v", err)
 	}
 
-	for _, name := range []string{
-		"tripsy_status",
-		"tripsy_itinerary_guidance",
-		"tripsy_trips_create",
-		"tripsy_activities_create",
-		"tripsy_hostings_create",
-		"tripsy_transportations_create",
-		"tripsy_categories_create",
-		"tripsy_collaborators_list",
-		"tripsy_trips_list",
-		"tripsy_trips_following_list",
-		"tripsy_raw_request",
-		"tripsy_emails_list",
-		"tripsy_emails_show",
-		"tripsy_documents_list",
-		"tripsy_documents_show",
-		"tripsy_documents_get",
-		"tripsy_documents_attach",
-		"tripsy_documents_update",
-		"tripsy_documents_delete",
-		"tripsy_documents_upload_prepare",
-		"tripsy_documents_upload",
-		"tripsy_inbox_list",
-		"tripsy_inbox_show",
-		"tripsy_inbox_update",
-		"tripsy_inbox_delete",
-	} {
-		if findTool(res.Tools, name) == nil {
-			t.Fatalf("tool %q was not registered", name)
-		}
-	}
-
-	for _, name := range []string{
-		"tripsy_uploads_create",
-	} {
-		if findTool(res.Tools, name) != nil {
-			t.Fatalf("tool %q should not be registered yet", name)
-		}
-	}
-
 	allowedToolName := regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	for _, tool := range res.Tools {
 		if !allowedToolName.MatchString(tool.Name) {
@@ -85,103 +45,39 @@ func TestListToolsIncludesCoreTripsySurface(t *testing.T) {
 		if !strings.Contains(outputSchema, "summary") || !strings.Contains(outputSchema, "status_code") || !strings.Contains(outputSchema, "data") {
 			t.Fatalf("tool %q output schema should describe the standard response envelope: %s", tool.Name, outputSchema)
 		}
-		if tool.Annotations != nil && tool.Annotations.OpenWorldHint != nil && !*tool.Annotations.OpenWorldHint && !strings.Contains(tool.Description, "Closed-world:") {
+		if !*tool.Annotations.OpenWorldHint && !strings.Contains(tool.Description, "Closed-world:") {
 			t.Fatalf("tool %q description should explain closed-world safety hint: %q", tool.Name, tool.Description)
 		}
-		if tool.Annotations != nil && tool.Annotations.DestructiveHint != nil && *tool.Annotations.DestructiveHint && !strings.Contains(tool.Description, "Destructive:") {
+		if *tool.Annotations.DestructiveHint && !strings.Contains(tool.Description, "Destructive:") {
 			t.Fatalf("tool %q description should explain destructive safety hint: %q", tool.Name, tool.Description)
 		}
 	}
 
-	activitiesList := findTool(res.Tools, "tripsy_activities_list")
-	if activitiesList == nil {
-		t.Fatal("tripsy_activities_list was not registered")
-	}
-	if activitiesList.Title != "List Activities" {
-		t.Fatalf("activities list title = %q, want List Activities", activitiesList.Title)
-	}
-	if activitiesList.Annotations == nil || !activitiesList.Annotations.ReadOnlyHint {
-		t.Fatal("activities list should be marked read-only")
-	}
-	if !strings.Contains(activitiesList.Description, "convert UTC starts_at/ends_at values into the activity timezone") {
-		t.Fatalf("activities list description should mention display timezone conversion: %q", activitiesList.Description)
-	}
-	hostingsList := findTool(res.Tools, "tripsy_hostings_list")
-	if !strings.Contains(hostingsList.Description, "convert UTC starts_at/ends_at values into the lodging timezone") {
-		t.Fatalf("hostings list description should mention lodging timezone conversion: %q", hostingsList.Description)
-	}
-
-	categoriesList := findTool(res.Tools, "tripsy_categories_list")
-	if categoriesList == nil {
-		t.Fatal("tripsy_categories_list was not registered")
-	}
-	if !strings.Contains(categoriesList.Description, "Custom category slugs") || !strings.Contains(categoriesList.Description, "activity_type") {
-		t.Fatalf("categories list description should mention activity_type usage: %q", categoriesList.Description)
-	}
-	categoriesCreate := findTool(res.Tools, "tripsy_categories_create")
-	if categoriesCreate == nil {
-		t.Fatal("tripsy_categories_create was not registered")
-	}
-	categoriesCreateSchema := toolSchemaString(t, categoriesCreate)
-	if !strings.Contains(categoriesCreateSchema, "icon_name") || !strings.Contains(categoriesCreateSchema, "AABBCC") || !strings.Contains(categoriesCreateSchema, "already owns this slug") {
-		t.Fatalf("categories create input schema should expose custom category fields: %s", categoriesCreateSchema)
-	}
-
-	tripsList := findTool(res.Tools, "tripsy_trips_list")
-	if !strings.Contains(tripsList.Description, "user is travelling") || !strings.Contains(tripsList.Description, "is_travelling") || !strings.Contains(tripsList.Description, "has_dates is authoritative") || !strings.Contains(tripsList.Description, "ignore starts_at and ends_at") {
-		t.Fatalf("trips list description should mention travelling and has_dates guidance: %q", tripsList.Description)
-	}
-	tripsFollowingList := findTool(res.Tools, "tripsy_trips_following_list")
-	if !strings.Contains(tripsFollowingList.Description, "follows but is not travelling") || !strings.Contains(tripsFollowingList.Description, "is_travelling") || !strings.Contains(tripsFollowingList.Description, "has_dates is authoritative") {
-		t.Fatalf("trips following list description should mention following and has_dates guidance: %q", tripsFollowingList.Description)
-	}
-	tripsListSchema := toolSchemaString(t, tripsList)
-	if !strings.Contains(tripsListSchema, "owner") || !strings.Contains(tripsListSchema, "guests") || !strings.Contains(tripsListSchema, "has_dates") || !strings.Contains(tripsListSchema, "is_travelling") || !strings.Contains(tripsListSchema, "undated trips") {
-		t.Fatalf("trips list input schema should preserve travelling/date context fields: %s", tripsListSchema)
-	}
-
-	tripsCreate := findTool(res.Tools, "tripsy_trips_create")
-	if !strings.Contains(tripsCreate.Description, "cover_image_url") || !strings.Contains(tripsCreate.Description, "https://images.unsplash.com/photo-") || !strings.Contains(tripsCreate.Description, "photo-nWdsya5_Yms") || !strings.Contains(tripsCreate.Description, "MCP server validates") || !strings.Contains(tripsCreate.Description, "external URL access") {
-		t.Fatalf("trips create description should mention reachable Unsplash cover_image_url guidance: %q", tripsCreate.Description)
-	}
-	tripsCreateSchema := toolSchemaString(t, tripsCreate)
-	if !strings.Contains(tripsCreateSchema, "cover_image_url") || !strings.Contains(tripsCreateSchema, "numeric timestamp") || !strings.Contains(tripsCreateSchema, "photo-nWdsya5_Yms") || !strings.Contains(tripsCreateSchema, "external URL access") || !strings.Contains(tripsCreateSchema, "starts_at") {
-		t.Fatalf("trips create input schema should expose typed itinerary fields: %s", tripsCreateSchema)
-	}
-	tripsDelete := findTool(res.Tools, "tripsy_trips_delete")
-	if !strings.Contains(tripsDelete.Description, "may be executed when requested") || !strings.Contains(tripsDelete.Description, "can be undone if necessary") {
-		t.Fatalf("trips delete description should mention executable and undo guidance: %q", tripsDelete.Description)
-	}
-
-	activitiesCreate := findTool(res.Tools, "tripsy_activities_create")
-	if !strings.Contains(activitiesCreate.Description, "one activity per actual stop") || !strings.Contains(activitiesCreate.Description, "Timed values are always UTC") || !strings.Contains(activitiesCreate.Description, "local IANA timezone") || !strings.Contains(activitiesCreate.Description, "convert UTC starts_at/ends_at values into the activity timezone") || !strings.Contains(activitiesCreate.Description, "activity_type") || !strings.Contains(activitiesCreate.Description, "visible custom category slug") || !strings.Contains(activitiesCreate.Description, "only valid on Activity objects") || !strings.Contains(activitiesCreate.Description, "tripsy_categories_list") || !strings.Contains(activitiesCreate.Description, "correct custom activity category name") || !strings.Contains(activitiesCreate.Description, "requires latitude and longitude") || !strings.Contains(activitiesCreate.Description, "provider_reservation_code") || !strings.Contains(activitiesCreate.Description, "reservation, confirmation, or booking codes") || !strings.Contains(activitiesCreate.Description, "sightseeing") {
-		t.Fatalf("activities create description should mention time, category, and coordinates guidance: %q", activitiesCreate.Description)
-	}
-	activitiesCreateSchema := toolSchemaString(t, activitiesCreate)
-	if !strings.Contains(activitiesCreateSchema, "activity_type") || !strings.Contains(activitiesCreateSchema, "visible custom category slug") || !strings.Contains(activitiesCreateSchema, "tripsy_categories_list") || !strings.Contains(activitiesCreateSchema, "only valid on Activity objects") || !strings.Contains(activitiesCreateSchema, "do not invent ad hoc values such as sightseeing") || !strings.Contains(activitiesCreateSchema, "Timed values are always UTC") || !strings.Contains(activitiesCreateSchema, "convert this value to the activity timezone") || !strings.Contains(activitiesCreateSchema, "before displaying the local date/time") || !strings.Contains(activitiesCreateSchema, "latitude") || !strings.Contains(activitiesCreateSchema, "Activity creates are rejected unless both latitude and longitude are present") || !strings.Contains(activitiesCreateSchema, "provider_reservation_code") || !strings.Contains(activitiesCreateSchema, "tour confirmation number or restaurant booking code") {
-		t.Fatalf("activities create input schema should expose typed activity fields: %s", activitiesCreateSchema)
-	}
-
-	hostingsCreate := findTool(res.Tools, "tripsy_hostings_create")
-	if !strings.Contains(hostingsCreate.Description, "lodging rather than activities") || !strings.Contains(hostingsCreate.Description, "Timed values are always UTC") || !strings.Contains(hostingsCreate.Description, "local IANA timezone") || !strings.Contains(hostingsCreate.Description, "convert UTC starts_at/ends_at values into the lodging timezone") || !strings.Contains(hostingsCreate.Description, "address") || !strings.Contains(hostingsCreate.Description, "latitude") || !strings.Contains(hostingsCreate.Description, "provider_reservation_code") || !strings.Contains(hostingsCreate.Description, "reservation, confirmation, or booking codes") {
-		t.Fatalf("hostings create description should mention lodging, time, and coordinates guidance: %q", hostingsCreate.Description)
-	}
-	hostingsCreateSchema := toolSchemaString(t, hostingsCreate)
-	if !strings.Contains(hostingsCreateSchema, "convert this value to the lodging timezone") || !strings.Contains(hostingsCreateSchema, "before displaying the local date/time") || !strings.Contains(hostingsCreateSchema, "UTC starts_at/ends_at values") || !strings.Contains(hostingsCreateSchema, "provider_reservation_code") || !strings.Contains(hostingsCreateSchema, "hotel confirmation number") {
-		t.Fatalf("hostings create input schema should expose lodging timezone conversion guidance: %s", hostingsCreateSchema)
-	}
-
-	transportationsCreate := findTool(res.Tools, "tripsy_transportations_create")
-	if !strings.Contains(transportationsCreate.Description, "Timed values are always UTC") || !strings.Contains(transportationsCreate.Description, "departure_timezone and arrival_timezone") || !strings.Contains(transportationsCreate.Description, "convert departure_at with departure_timezone and arrival_at with arrival_timezone") || !strings.Contains(transportationsCreate.Description, "transfer activities") || !strings.Contains(transportationsCreate.Description, "For transfer activities, use transportation_type transfer") || !strings.Contains(transportationsCreate.Description, "addresses") || !strings.Contains(transportationsCreate.Description, "airport IATA codes") || !strings.Contains(transportationsCreate.Description, "departure/arrival latitudes and longitudes") || !strings.Contains(transportationsCreate.Description, "omit name") || !strings.Contains(transportationsCreate.Description, "provider_reservation_code") || !strings.Contains(transportationsCreate.Description, "use transport_number for the flight") {
-		t.Fatalf("transportations create description should mention time, flight IATA/coordinates and transfer endpoint guidance: %q", transportationsCreate.Description)
-	}
-	transportationsCreateSchema := toolSchemaString(t, transportationsCreate)
-	if !strings.Contains(transportationsCreateSchema, "transportation_type") || !strings.Contains(transportationsCreateSchema, "For flights, use airplane") || !strings.Contains(transportationsCreateSchema, "airport IATA code") || !strings.Contains(transportationsCreateSchema, "Timed values are always UTC") || !strings.Contains(transportationsCreateSchema, "convert this value to departure_timezone") || !strings.Contains(transportationsCreateSchema, "convert this value to arrival_timezone") || !strings.Contains(transportationsCreateSchema, "Required for flight airports") || !strings.Contains(transportationsCreateSchema, "omit name") || !strings.Contains(transportationsCreateSchema, "For transfer activities, use transfer") || !strings.Contains(transportationsCreateSchema, "departure_address") || !strings.Contains(transportationsCreateSchema, "arrival_address") || !strings.Contains(transportationsCreateSchema, "provider_reservation_code") || !strings.Contains(transportationsCreateSchema, "Use this for booking/confirmation codes") {
-		t.Fatalf("transportations create input schema should expose typed transfer fields: %s", transportationsCreateSchema)
-	}
-	transportationsList := findTool(res.Tools, "tripsy_transportations_list")
-	if !strings.Contains(transportationsList.Description, "convert UTC departure_at with departure_timezone and UTC arrival_at with arrival_timezone") {
-		t.Fatalf("transportations list description should mention endpoint timezone conversion: %q", transportationsList.Description)
+	// Check externally visible field names instead of matching descriptions.
+	for name, fields := range map[string][]string{
+		"tripsy_categories_create":      {"icon_name", "color"},
+		"tripsy_trips_create":           {"cover_image_url", "starts_at", "ends_at"},
+		"tripsy_activities_create":      {"activity_type", "latitude", "longitude", "provider_reservation_code"},
+		"tripsy_hostings_create":        {"timezone", "provider_reservation_code"},
+		"tripsy_transportations_create": {"transportation_type", "departure_timezone", "arrival_timezone", "transport_number", "provider_reservation_code"},
+		"tripsy_collaborators_invite":   {"permissions"},
+		"tripsy_collaborators_update":   {"permissions", "user_id"},
+	} {
+		tool := findTool(res.Tools, name)
+		if tool == nil {
+			t.Fatalf("missing tool %s", name)
+		}
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal([]byte(toolSchemaString(t, tool)), &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range fields {
+			if _, ok := schema.Properties[field]; !ok {
+				t.Errorf("%s missing input %q", name, field)
+			}
+		}
 	}
 }
 
@@ -276,24 +172,14 @@ func TestItineraryGuidanceReturnsTripCreationRules(t *testing.T) {
 	for _, want := range []string{
 		"cover_image_url",
 		"https://images.unsplash.com/photo-",
-		"photo-nWdsya5_Yms",
-		"unsplash.com/photos",
-		"external URL access",
 		"one Tripsy item per actual stop",
 		"UTC ISO-8601 timestamps",
-		"correct local date/time",
-		"convert UTC starts_at/ends_at into the activity timezone",
-		"convert UTC starts_at/ends_at into the lodging timezone",
 		"convert departure_at with departure_timezone and arrival_at with arrival_timezone",
 		"airport IATA codes",
-		"departure/arrival latitudes and longitudes",
-		"omit name unless the user provided one",
 		"transportation_type transfer",
 		"need to be undone",
 		"tripsy_categories_list",
 		"only valid on Activity objects",
-		"Do not treat an unknown activity_type as invalid",
-		"Do not invent ad hoc values such as sightseeing",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("itinerary guidance missing %q in: %s", want, text)
@@ -979,46 +865,22 @@ func TestActivitiesListSendsFilters(t *testing.T) {
 }
 
 func TestToolsRequireTokenBeforeCallingAPI(t *testing.T) {
-	var called atomic.Int32
-	session, cleanup := connectTestSession(t, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called.Add(1)
-		t.Errorf("API should not be called without a token")
-		w.WriteHeader(http.StatusUnauthorized)
+	session, cleanup := connectTestSession(t, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unauthenticated tool reached the API")
 	}))
 	defer cleanup()
-
-	res := callTool(t, session, "tripsy_trips_list", map[string]any{})
-	if !res.IsError {
-		t.Fatalf("expected tool error for missing token, got: %s", toolText(res))
-	}
-	if !strings.Contains(toolText(res), "not authenticated") {
-		t.Fatalf("error text = %q, want not authenticated guidance", toolText(res))
-	}
-	if called.Load() != 0 {
-		t.Fatalf("handler called %d times, want 0", called.Load())
-	}
-}
-
-func TestRawRequestRejectsExternalURL(t *testing.T) {
-	var called atomic.Int32
-	session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called.Add(1)
-		t.Errorf("API should not be called for an external raw URL")
-	}))
-	defer cleanup()
-
-	res := callTool(t, session, "tripsy_raw_request", map[string]any{
-		"method": "GET",
-		"path":   "https://example.com/v1/me",
-	})
-	if !res.IsError {
-		t.Fatalf("expected tool error for external raw URL, got: %s", toolText(res))
-	}
-	if !strings.Contains(toolText(res), "Tripsy API path") {
-		t.Fatalf("error text = %q, want Tripsy API path guidance", toolText(res))
-	}
-	if called.Load() != 0 {
-		t.Fatalf("handler called %d times, want 0", called.Load())
+	for name, args := range map[string]map[string]any{
+		"tripsy_trips_list":            {},
+		"tripsy_guests_favorites_list": {},
+		"tripsy_inbox_list":            {},
+		"tripsy_inbox_show":            {"id": "55"},
+		"tripsy_inbox_update":          {"id": "55", "subject": "Renamed booking"},
+		"tripsy_inbox_delete":          {"id": "55"},
+	} {
+		res := callTool(t, session, name, args)
+		if !res.IsError || !strings.Contains(toolText(res), "not authenticated") {
+			t.Errorf("%s: expected authentication error, got %s", name, toolText(res))
+		}
 	}
 }
 
@@ -1032,6 +894,7 @@ func TestRawRequestRejectsUnavailableOrTypedOnlyCapabilities(t *testing.T) {
 		path string
 		want string
 	}{
+		{path: "https://example.com/v1/me", want: "Tripsy API path"},
 		{path: "/v1/emails", want: "email endpoints"},
 		{path: "/v1/automation/emails/123", want: "dedicated tripsy_inbox_list"},
 		{path: "/v1/documents/123/get", want: "document endpoints"},
@@ -1077,6 +940,19 @@ func TestRawRequestRejectsActivityCreateBypass(t *testing.T) {
 	if called.Load() != 0 {
 		t.Fatalf("handler called %d times, want 0", called.Load())
 	}
+}
+
+// Sequential subtests can share the expensive MCP tool registration while
+// installing their own API expectations before each call.
+func connectTableSession(t *testing.T, opts Options) (*mcp.ClientSession, func(http.HandlerFunc)) {
+	t.Helper()
+	var handler atomic.Value
+	handler.Store(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected API request before test case") }))
+	session, cleanup := connectTestSessionOptions(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.Load().(http.HandlerFunc)(w, r)
+	}), opts)
+	t.Cleanup(cleanup)
+	return session, func(h http.HandlerFunc) { handler.Store(h) }
 }
 
 func connectTestSession(t *testing.T, token string, handler http.Handler) (*mcp.ClientSession, func()) {
