@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tripsyapp/cli/v2/internal/api"
 	"github.com/tripsyapp/cli/v2/internal/config"
 )
@@ -170,6 +171,74 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 	}
 	if calls != 4 {
 		t.Fatal(calls)
+	}
+}
+
+func TestDocumentAttachConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		confirmed bool
+	}{
+		{"created", 201, `{"id":56,"description":null,"title":"ticket.pdf"}`, true},
+		{"quoted", 200, `{"id":"56"}`, true},
+		{"empty", 204, "", false},
+		{"null", 200, "null", false},
+		{"null id", 201, `{"id":null}`, false},
+		{"invalid id", 200, `{"id":false}`, false},
+		{"missing id", 200, `{"detail":"` + privateDetail + `"}`, false},
+		{"error with id", 200, `{"id":56,"detail":"` + privateDetail + `"}`, false},
+		{"plain text", 200, privateDetail, false},
+		{"truncated", 200, `{"id":56,"title":"` + privateDetail + `"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := api.NewClient("https://api.test", "test-token")
+			client.HTTPClient = &http.Client{Transport: documentRoundTripper(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				status, body := tc.status, tc.body
+				switch r.URL.Path {
+				case "/v1/storage/uploads":
+					status, body = 200, `{"upload_url":"https://private-docs.s3.amazonaws.com/documents/private/a.pdf?X-Amz-Signature=test","bucket":"private-docs","visibility":"private","method":"PUT","object_key":"documents/private/a.pdf","upload_token":"receipt","headers":{"Content-Type":"application/pdf","Content-Length":"6"}}`
+				case "/documents/private/a.pdf":
+					status, body = 200, ""
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			session, cleanup := connectInMemory(t, NewWithClientOptions(client, config.NewStore(t.TempDir()), Options{DisableRawRequest: true}))
+			defer cleanup()
+
+			direct := callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "url": "https://example.com/ticket"})
+			inline := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "12", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
+			want := []string{"POST /v1/trip/12/documents", "POST /v1/storage/uploads", "PUT /documents/private/a.pdf", "POST /v1/trip/12/documents"}
+			if !reflect.DeepEqual(calls, want) {
+				t.Errorf("unexpected requests %v", calls)
+			}
+			for _, res := range []*mcp.CallToolResult{direct, inline} {
+				assertNoInternalDetails(t, res)
+				if res.IsError == tc.confirmed {
+					t.Error("incorrect attachment confirmation")
+				}
+				if tc.confirmed && (structuredMap(t, res)["summary"] != "Document attached" || !strings.Contains(toolText(res), "56")) {
+					t.Error("missing confirmed document")
+				}
+			}
+			if tc.confirmed {
+				return
+			}
+			if direct.StructuredContent != nil || !inline.IsError {
+				t.Fatal("unverified document returned as a success")
+			}
+			if text := toolText(direct); text != "Tripsy request failed" && !strings.Contains(text, "Check the destination") {
+				t.Error("unexpected attachment error")
+			}
+			data := structuredMap(t, inline)["data"].(map[string]any)
+			args := data["retry_arguments"].(map[string]any)
+			if data["uploaded"] != true || args["upload_token"] != "receipt" || args["url"] != "documents/private/a.pdf" || !strings.Contains(toolText(inline), "only if you confirm it is missing") {
+				t.Error("lost attachment recovery details")
+			}
+		})
 	}
 }
 
