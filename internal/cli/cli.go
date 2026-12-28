@@ -2080,11 +2080,20 @@ func (a *app) attachmentRead(ctx context.Context, resource string, args []string
 	if len(fs.positionals) != 0 {
 		return usageError("list takes no attachment id")
 	}
-	resp, err := a.client.RequestAllPages(ctx, "GET", path, nil, nil)
+	client := a.client
+	if resource == "emails" && a.out.IsTerminal && !a.out.JSON && !a.out.Quiet {
+		client = client.WithBookingEmailMetadataOnly()
+	}
+	resp, err := client.RequestAllPages(ctx, "GET", path, nil, nil)
 	if err != nil {
 		return err
 	}
-	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(results(resp.Data)), resource)})
+	items := results(resp.Data)
+	result := output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d attached %s", len(items), resource)}
+	if resource == "emails" {
+		result.FormatHuman = func() string { return formatBookingEmails(items) }
+	}
+	return a.render(result)
 }
 
 func documentAttachPath(tripID, parentType, parentID string) string {
