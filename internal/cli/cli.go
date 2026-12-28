@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -995,6 +996,21 @@ func (a *app) deletedTrips(ctx context.Context, fs *flagSet) error {
 	return a.render(output.Result{Data: resp.Data, Summary: fmt.Sprintf("%d deleted trip IDs across all travel statuses", len(results(resp.Data))), Human: formatObjects("Deleted trip IDs", resp.Data, "id")})
 }
 
+func formatTripIndex(entries []any) string {
+	if len(entries) == 0 {
+		return "No trips.\n"
+	}
+	var b strings.Builder
+	b.WriteString("Trips (including followed trips)\n")
+	for _, entry := range entries {
+		// Keep untrusted names and IDs on one terminal line.
+		id := strconv.Quote(valueString(entry, "id"))
+		name := strconv.Quote(valueString(entry, "name"))
+		fmt.Fprintf(&b, "%s  %s\n", id[1:len(id)-1], name[1:len(name)-1])
+	}
+	return b.String()
+}
+
 func (a *app) trips(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1004,6 +1020,23 @@ func (a *app) trips(ctx context.Context, args []string) error {
 	}
 
 	switch args[0] {
+	case "index":
+		if len(args) != 1 {
+			return usageError("trips index takes no arguments")
+		}
+		resp, err := a.client.RequestAllPages(ctx, http.MethodGet, "/v2/trips/", api.TripIndexQuery(), nil)
+		if err != nil {
+			return err
+		}
+		index, err := api.TripIndex(resp.Data)
+		if err != nil {
+			return err
+		}
+		return a.render(output.Result{
+			Data:        index,
+			Summary:     fmt.Sprintf("%d trips including followed trips", len(results(index))),
+			FormatHuman: func() string { return formatTripIndex(results(index)) },
+		})
 	case "list", "ls":
 		fs, err := parseFlags(args[1:], "deleted")
 		if err != nil {
@@ -2386,17 +2419,22 @@ func commandCatalog() []commandSpec {
 		},
 		{
 			Name:        "trips",
-			Usage:       "tripsy trips <list|following|show|create|update|delete>",
-			Summary:     "List travelling trips, list followed trips, create, inspect, update, and soft-delete trips.",
-			Subcommands: []string{"list", "following", "show", "create", "update", "delete"},
+			Usage:       "tripsy trips <index|list|following|show|create|update|delete>",
+			Summary:     "Find trip IDs, list travelling or followed trips, create, inspect, update, and soft-delete trips.",
+			Subcommands: []string{"index", "list", "following", "show", "create", "update", "delete"},
 			Examples: []string{
+				"tripsy trips index",
 				"tripsy trips list",
 				"tripsy trips following",
 				"tripsy trips list --deleted",
 				"tripsy trips create --name Italy --starts-at 2026-06-01 --ends-at 2026-06-15 --timezone Europe/Rome --cover-image-url 'https://images.unsplash.com/photo-1529260830199-42c24126f198?ixlib=rb-4.1.0'",
 				"tripsy trips update 42 --description 'Summer vacation'",
 			},
-			Gotchas: []string{"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.", "Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1."},
+			Gotchas: []string{
+				"Use trips index for IDs and names across all accessible active trips, including followed trips. Use list or following for travel status and dates.",
+				"Use a real direct images.unsplash.com/photo-<numeric timestamp>-<asset hash> URL copied from an image result for cover_image_url; do not use an unsplash.com/photos page URL or short IDs such as photo-nWdsya5_Yms.",
+				"Trip lists and itinerary subresource reads use the lean v2 API and combine paginated results; individual trip detail reads use v1.",
+			},
 		},
 		resourceCommandSpec("hostings", "hosting", "Hotel and lodging plans", "tripsy hostings create --trip 42 --name 'Hotel Eden' --starts-at 2026-06-01T14:00:00Z"),
 		resourceCommandSpec("activities", "activity", "Scheduled or unscheduled trip activities", "tripsy activities create --trip 42 --name 'Colosseum Tour' --activity-type tour --latitude 41.8902 --longitude 12.4922"),

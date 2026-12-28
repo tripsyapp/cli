@@ -91,3 +91,46 @@ func TestDeletedTripIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTripsIndex(t *testing.T) {
+	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/v2/trips/" || r.Header.Get("Authorization") != "Token test-token" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "2" {
+			w.Write([]byte(`{"results":[{"id":2,"name":null,"owner":7}]}`))
+			return
+		}
+		if q := r.URL.Query(); len(q) != 1 || q.Get("fields") != "id,name" {
+			t.Errorf("unexpected query %s", r.URL)
+		}
+		w.Write([]byte(`{"results":[{"id":"1\n","name":"Rome\u001b[31m","guests":[{"id":7,"permissions":{"is_travelling":false}}]}],"next":"/v2/trips/?page=2"}`))
+	})
+	defer cleanup()
+	for _, arg := range []string{"--deleted", "--fields", "7"} {
+		if err := a.trips(t.Context(), []string{"index", arg}); err == nil {
+			t.Errorf("accepted %s", arg)
+		}
+	}
+	if err := a.trips(t.Context(), []string{"index"}); err != nil {
+		t.Fatal(err)
+	}
+	buf := a.stdout.(*bytes.Buffer)
+	var out struct{ Data map[string]any }
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(out.Data)
+	if err != nil || string(got) != `{"count":2,"results":[{"id":"1\n","name":"Rome\u001b[31m"},{"id":2,"name":null}]}` {
+		t.Fatalf("index=%s, err=%v", got, err)
+	}
+	a.out.JSON = false
+	a.out.IsTerminal = true
+	buf.Reset()
+	if err := a.trips(t.Context(), []string{"index"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `1\n  Rome\x1b[31m`) || strings.ContainsAny(buf.String(), "\x1b\r") || strings.Count(buf.String(), "\n") != 3 {
+		t.Errorf("terminal output %q", buf.String())
+	}
+}

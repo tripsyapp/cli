@@ -100,3 +100,56 @@ func TestDeletedTripsList(t *testing.T) {
 		t.Fatal("expected unfiltered deleted IDs")
 	}
 }
+
+func TestTripIndexWithoutRawRequests(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	setHandler(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/v2/trips/" || r.Header.Get("Authorization") != "Token test-token" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "2" {
+			w.Write([]byte(`{"results":[{"id":"8","name":"Paris","owner":42}]}`))
+			return
+		}
+		if q := r.URL.Query(); len(q) != 1 || q.Get("fields") != "id,name" {
+			t.Errorf("unexpected query %s", r.URL)
+		}
+		w.Write([]byte(`{"private":"secret","results":[{"id":7,"name":"Rome","guests":[{"email":"private","permissions":{"is_travelling":false}}]}],"next":"/v2/trips/?page=2"}`))
+	})
+	res := callTool(t, session, "tripsy_trips_index", map[string]any{})
+	if res.IsError {
+		t.Fatal(toolText(res))
+	}
+	for _, v := range []any{structuredMap(t, res), json.RawMessage(toolText(res))} {
+		wire, err := json.Marshal(v)
+		if err != nil || strings.Contains(string(wire), "private") {
+			t.Fatalf("unexpected result %s err=%v", wire, err)
+		}
+		var envelope struct{ Data map[string]any }
+		if err := json.Unmarshal(wire, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(envelope.Data)
+		if err != nil || string(data) != `{"count":2,"results":[{"id":7,"name":"Rome"},{"id":"8","name":"Paris"}]}` {
+			t.Fatalf("index=%s err=%v", data, err)
+		}
+	}
+}
+
+func TestTripIndexFailsOnBrokenPagination(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	for _, next := range []string{`"/v2/trips/?page=2"`, `"https://foreign.invalid/v2/trips/"`, `"/%zz"`, `{"bad":true}`} {
+		setHandler(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "2" {
+				w.Header().Set("Content-Length", "100")
+				w.Write([]byte(`{"results":[`))
+				return
+			}
+			w.Write([]byte(`{"results":[{"id":1,"name":"private"}],"next":` + next + `}`))
+		})
+		res := callTool(t, session, "tripsy_trips_index", map[string]any{})
+		if !res.IsError || res.StructuredContent != nil || strings.Contains(toolText(res), "private") {
+			t.Errorf("expected a failed call with no partial data, next=%s", next)
+		}
+	}
+}
