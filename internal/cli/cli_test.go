@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -153,12 +154,7 @@ func TestTripsWriteCommandsUseV1(t *testing.T) {
 		{name: "delete", args: []string{"delete", "42"}, method: http.MethodDelete, path: "/v1/trips/42", fieldsExclude: "documents,emails"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/me" {
-					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"id":42}`))
-					return
-				}
+			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != tt.method {
 					t.Errorf("method = %s, want %s", r.Method, tt.method)
 				}
@@ -169,9 +165,8 @@ func TestTripsWriteCommandsUseV1(t *testing.T) {
 					t.Errorf("fields! = %q, want %q", got, tt.fieldsExclude)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"id":42,"name":"Copenhagen","results":[{"id":42,"owner":42,"guests":[{"id":42,"permissions":{"is_travelling":true}}]}]}`))
+				_, _ = w.Write([]byte(`{"id":42,"name":"Copenhagen"}`))
 			})
-			defer cleanup()
 
 			if err := a.trips(context.Background(), tt.args); err != nil {
 				t.Fatalf("trips(%v) failed: %v", tt.args, err)
@@ -181,7 +176,7 @@ func TestTripsWriteCommandsUseV1(t *testing.T) {
 }
 
 func TestTripsShowEscapesIDPathSegment(t *testing.T) {
-	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+	a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("method = %s, want GET", r.Method)
 		}
@@ -194,7 +189,6 @@ func TestTripsShowEscapesIDPathSegment(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"../me","name":"Escaped"}`))
 	})
-	defer cleanup()
 
 	if err := a.trips(context.Background(), []string{"show", "../me"}); err != nil {
 		t.Fatalf("trips show failed: %v", err)
@@ -220,7 +214,7 @@ func TestTripsListCombinesV2PaginatedResults(t *testing.T) {
 		case "/v2/trips/?page=2":
 			_, _ = w.Write([]byte(`{"count":2,"next":null,"previous":"/v2/trips/","results":[{"id":2,"name":"Two","owner":7,"guests":[{"id":7,"permissions":{"is_travelling":true}}]}]}`))
 		default:
-			t.Fatalf("unexpected request URI: %s", r.URL.RequestURI())
+			t.Errorf("unexpected request URI: %s", r.URL.RequestURI())
 		}
 	})
 	defer cleanup()
@@ -256,7 +250,7 @@ func TestTripsListFiltersTravellingTrips(t *testing.T) {
 		case "/v2/trips/":
 			_, _ = w.Write([]byte(`{"count":3,"next":null,"previous":null,"results":[{"id":1,"name":"Owner","owner":7,"guests":[{"id":7,"permissions":{"is_travelling":true}}]},{"id":2,"name":"Following","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":false}}]},{"id":3,"name":"Travelling guest","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":true}}]}]}`))
 		default:
-			t.Fatalf("unexpected request URI: %s", r.URL.RequestURI())
+			t.Errorf("unexpected request URI: %s", r.URL.RequestURI())
 		}
 	})
 	defer cleanup()
@@ -275,6 +269,9 @@ func TestTripsListFiltersTravellingTrips(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("results len = %d, want 2", len(items))
 	}
+	if objectMap(items[0])["id"] != float64(1) || objectMap(items[1])["id"] != float64(3) {
+		t.Fatalf("expected trips 1 and 3, got %v", items)
+	}
 	if data["count"] != float64(2) {
 		t.Fatalf("count = %v, want 2", data["count"])
 	}
@@ -289,7 +286,7 @@ func TestTripsFollowingFiltersNonTravellingTrips(t *testing.T) {
 		case "/v2/trips/":
 			_, _ = w.Write([]byte(`{"count":2,"next":null,"previous":null,"results":[{"id":1,"name":"Following","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":false}}]},{"id":2,"name":"Travelling","owner":8,"guests":[{"id":7,"permissions":{"is_travelling":true}}]}]}`))
 		default:
-			t.Fatalf("unexpected request URI: %s", r.URL.RequestURI())
+			t.Errorf("unexpected request URI: %s", r.URL.RequestURI())
 		}
 	})
 	defer cleanup()
@@ -362,7 +359,7 @@ func TestTripSubresourceCommandsUseV2ForReadsAndV1ForWrites(t *testing.T) {
 		{name: "delete activity", spec: activityResource, args: []string{"delete", "--trip", "42", "9"}, method: http.MethodDelete, path: "/v1/trip/42/activity/9", fieldsExclude: "documents,emails"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != tt.method {
 					t.Errorf("method = %s, want %s", r.Method, tt.method)
 				}
@@ -375,7 +372,6 @@ func TestTripSubresourceCommandsUseV2ForReadsAndV1ForWrites(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":9,"name":"Reservation","results":[]}`))
 			})
-			defer cleanup()
 
 			if err := a.resource(context.Background(), tt.spec, tt.args); err != nil {
 				t.Fatalf("%s(%v) failed: %v", tt.spec.Plural, tt.args, err)
@@ -402,7 +398,7 @@ func TestCategoryCommandsUseV1Endpoints(t *testing.T) {
 		{name: "delete", args: []string{"delete", "12"}, method: http.MethodDelete, path: "/v1/categories/12"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != tt.method {
 					t.Errorf("method = %s, want %s", r.Method, tt.method)
 				}
@@ -415,7 +411,8 @@ func TestCategoryCommandsUseV1Endpoints(t *testing.T) {
 				if tt.body != nil {
 					var payload map[string]any
 					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-						t.Fatalf("decode body: %v", err)
+						t.Errorf("decode body: %v", err)
+						return
 					}
 					for key, want := range tt.body {
 						if payload[key] != want {
@@ -430,7 +427,6 @@ func TestCategoryCommandsUseV1Endpoints(t *testing.T) {
 				}
 				_, _ = w.Write([]byte(`{"id":12,"owner":1,"slug":"golf-clubs","icon_name":"golf","name":"Golf Clubs","color":"AABBCC","results":[{"id":12,"slug":"golf-clubs"}]}`))
 			})
-			defer cleanup()
 
 			if err := a.categories(context.Background(), tt.args); err != nil {
 				t.Fatalf("categories(%v) failed: %v", tt.args, err)
@@ -508,7 +504,7 @@ func TestTripSubresourceCreatePreservesDatetimeFlagValues(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+			a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != tt.path {
 					t.Errorf("request = %s %s, want POST %s", r.Method, r.URL.Path, tt.path)
 				}
@@ -520,11 +516,13 @@ func TestTripSubresourceCreatePreservesDatetimeFlagValues(t *testing.T) {
 				}
 				raw, err := io.ReadAll(r.Body)
 				if err != nil {
-					t.Fatal(err)
+					t.Error(err)
+					return
 				}
 				var payload map[string]any
 				if err := json.Unmarshal(raw, &payload); err != nil {
-					t.Fatalf("request body is not JSON: %s", raw)
+					t.Errorf("decode body: %v", err)
+					return
 				}
 				for key, want := range tt.want {
 					if payload[key] != want {
@@ -534,7 +532,6 @@ func TestTripSubresourceCreatePreservesDatetimeFlagValues(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":9,"name":"ok"}`))
 			})
-			defer cleanup()
 
 			if err := a.resource(context.Background(), tt.spec, tt.args); err != nil {
 				t.Fatalf("%s create failed: %v", tt.spec.Plural, err)
@@ -544,18 +541,33 @@ func TestTripSubresourceCreatePreservesDatetimeFlagValues(t *testing.T) {
 }
 
 func TestExpensesDoNotGetTripDataFieldExclusions(t *testing.T) {
-	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+	a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("fields!"); got != "" {
 			t.Errorf("fields! = %q, want empty", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":9,"title":"Lunch"}`))
 	})
-	defer cleanup()
 
 	if err := a.resource(context.Background(), expenseResource, []string{"show", "--trip", "42", "9"}); err != nil {
 		t.Fatalf("expenses show failed: %v", err)
 	}
+}
+
+func singleRequestApp(t *testing.T, handler http.HandlerFunc) *app {
+	t.Helper()
+	var calls atomic.Int32
+	a, closeServer := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		handler(w, r)
+	})
+	t.Cleanup(func() {
+		closeServer()
+		if got := calls.Load(); got != 1 {
+			t.Errorf("API requests = %d, want 1", got)
+		}
+	})
+	return a
 }
 
 func testAPIApp(t *testing.T, handler http.HandlerFunc) (*app, func()) {
@@ -629,4 +641,75 @@ func TestLoginUsesEffectiveBaseAndLogoutClearsLocalState(t *testing.T) {
 	if Run([]string{"auth", "status"}, nil, &out, io.Discard) != 0 || !strings.Contains(out.String(), `"authenticated": false`) {
 		t.Fatal("expected local logout")
 	}
+}
+
+func TestHelpAndQuietVersion(t *testing.T) {
+	run := func(args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := Run(args, nil, &out, &stderr); code != 0 {
+			t.Fatalf("%v exited %d: %s", args, code, &stderr)
+		}
+		return out.String()
+	}
+	if got := run("--help", "--agent"); got != run("help", "--agent") || !strings.Contains(got, "Agent command catalog") {
+		t.Error("agent help should return the same catalog for both spellings")
+	}
+	for _, pair := range [][2]string{{"trip", "trips"}, {"docs", "documents"}, {"category", "categories"}} {
+		if run(pair[0], "--help") != run("help", pair[1]) {
+			t.Errorf("help differs for %v", pair)
+		}
+	}
+	var version map[string]string
+	if err := json.Unmarshal([]byte(run("--version", "--quiet")), &version); err != nil || version["version"] != Version || len(version) != 3 {
+		t.Errorf("quiet version = %v, error = %v", version, err)
+	}
+}
+
+func TestDuplicateCategoryHasNoCreateOrShowSuggestion(t *testing.T) {
+	a := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	if err := a.categories(t.Context(), []string{"create", "--name", "Coffee"}); err != nil {
+		t.Fatal(err)
+	}
+	var result output.Envelope
+	if err := json.Unmarshal(a.stdout.(*bytes.Buffer).Bytes(), &result); err != nil || !result.OK || result.Summary != "Category already exists" || len(result.Breadcrumbs) != 0 {
+		t.Fatalf("duplicate category result = %+v, error = %v", result, err)
+	}
+}
+
+func TestExpenseListCreateSuggestion(t *testing.T) {
+	list := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"results":[]}`)
+	})
+	if err := list.resource(t.Context(), expenseResource, []string{"list", "--trip", "42"}); err != nil {
+		t.Fatal(err)
+	}
+	var result output.Envelope
+	if err := json.Unmarshal(list.stdout.(*bytes.Buffer).Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	for _, crumb := range result.Breadcrumbs {
+		if crumb.Action != "create" {
+			continue
+		}
+		create := singleRequestApp(t, func(w http.ResponseWriter, r *http.Request) {
+			var fields map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+				t.Error(err)
+			}
+			if r.Method != "POST" || r.URL.Path != "/v1/trip/42/expenses" || fields["title"] != "Coffee" || fields["price"] != 3.5 || fields["currency"] != "EUR" || fields["date"] != "2026-06-01" {
+				t.Errorf("unexpected expense request %s %s %v", r.Method, r.URL, fields)
+			}
+			io.WriteString(w, `{"id":9}`)
+		})
+		cmd := strings.NewReplacer("<title>", "Coffee", "<price>", "3.50", "<currency>", "EUR", "<YYYY-MM-DD>", "2026-06-01").Replace(crumb.Cmd)
+		create.args = strings.Fields(strings.TrimPrefix(cmd, "tripsy "))
+		if err := create.execute(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatal("expense list missing create suggestion")
 }

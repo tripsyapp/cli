@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -25,6 +26,7 @@ func TestTransportationCommandsRejectInvalidTypes(t *testing.T) {
 		{"transportations", "update", "7", "--trip", "42", "--data", `{"transportation_type":123}`},
 		{"transportations", "create", "--trip", "42", "--data", `{"transportation_type":""}`},
 		{"transportations", "list", "--trip", "42", "--transportation-type", "car_rental"},
+		{"transportations", "list", "--trip", "42", "--transportation-type="},
 		{"request", "POST", "/v1/trip/42/transportations", "--data", `{"transportation_type":"car_rental"}`},
 		{"request", "PATCH", "/v1/trip/42/transportation/7", "--data", `{"transportation_type":"zzz_invalid"}`},
 	} {
@@ -43,6 +45,7 @@ func TestTransportationCommandsRejectInvalidTypes(t *testing.T) {
 
 func TestTransportationCommandsAcceptSupportedTypes(t *testing.T) {
 	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
+	var calls atomic.Int32
 	const want = "transfer"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var fields map[string]any
@@ -52,6 +55,7 @@ func TestTransportationCommandsAcceptSupportedTypes(t *testing.T) {
 		if fields["transportation_type"] != want {
 			t.Errorf("type = %v, want %s", fields["transportation_type"], want)
 		}
+		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":7}`))
 	}))
@@ -64,6 +68,9 @@ func TestTransportationCommandsAcceptSupportedTypes(t *testing.T) {
 		command := append([]string{"--token", "test-token", "--config-dir", t.TempDir(), "--api-base", server.URL, "transportations"}, args...)
 		if code := Run(command, nil, &stdout, &stderr); code != 0 {
 			t.Fatalf("%v: code = %d, error = %s", args, code, &stderr)
+		}
+		if got := calls.Swap(0); got != 1 {
+			t.Fatalf("%v: API requests = %d, want 1", args, got)
 		}
 	}
 }

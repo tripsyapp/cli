@@ -232,7 +232,9 @@ Create the itinerary item from the booking details, then attach the email to it:
 
 ## CLI payloads
 
-Use `--strict` on activity, lodging, transportation and expense create or update commands to check field flags. Strict activity creation requires valid latitude and longitude. Existing commands without this option keep accepting partial records. For explicit JSON types, use `--data` or `--set`.
+Create and update commands reject unsupported field flags before sending a request. For transportation, use `--departure-gate`, `--departure-terminal`, `--arrival-gate`, or `--arrival-terminal` to specify the endpoint. Activity creation accepts partial records by default. Use `--strict` to require valid latitude and longitude.
+
+Use `--data` or `--set` for explicit JSON types. The raw `request` command accepts any JSON value with `--data`. If you also use `--set`, supply a JSON object. Each `--set key=value` replaces the top-level field of that name.
 
 ## Output
 
@@ -526,7 +528,7 @@ Delete and raw-request tools:
 - `tripsy_transportations_delete`: delete a transportation.
 - `tripsy_expenses_delete`: delete an expense.
 - `tripsy_categories_delete`: delete a custom activity category.
-- `tripsy_raw_request`: make a raw request to supported Tripsy public API endpoints. This tool is disabled when the MCP server runs with `--disable-raw-request`.
+- `tripsy_raw_request`: make a raw request to supported Tripsy public API endpoints. Put parameters in the separate `query` object and supply a path without a query string or fragment. This tool is disabled when the MCP server runs with `--disable-raw-request`.
 
 Delete operations are available through MCP and may be used when the user asks to remove data. They are recoverable if they need to be undone later.
 

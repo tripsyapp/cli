@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -140,7 +141,7 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"object_key":"documents/private/a.pdf","upload_token":"signed-receipt","visibility":"private"}`))
 		} else if r.URL.Path == "/v1/trip/12/activity/34/documents" {
-			if payload["upload_token"] != "signed-receipt" || payload["file_type"] != "application/pdf" {
+			if payload["url"] != "documents/private/a.pdf" || payload["upload_token"] != "signed-receipt" || payload["file_type"] != "application/pdf" {
 				t.Errorf("wrong finalize payload %v", payload)
 			}
 			_, _ = w.Write([]byte(`{"id":56}`))
@@ -151,14 +152,19 @@ func TestDocumentUploadPrepareAndFileFinalization(t *testing.T) {
 	defer cleanup()
 	parent := map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "filename": "ticket.pdf", "content_type": "application/pdf"}
 	// JSON Schema accepts integral decimals and exponents. Decoding into int64 rejected both.
+	var receipt map[string]any
 	for _, length := range []json.Number{"1024", "1024.0", "1.024e3"} {
 		parent["content_length"] = length
 		res := callTool(t, session, "tripsy_documents_upload_prepare", parent)
 		if res.IsError {
 			t.Fatalf("content_length %s: %s", length, toolText(res))
 		}
+		receipt = structuredMap(t, res)["data"].(map[string]any)
+		if receipt["object_key"] != "documents/private/a.pdf" || receipt["upload_token"] != "signed-receipt" {
+			t.Fatalf("content_length %s: missing or incorrect upload receipt", length)
+		}
 	}
-	res := callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "url": "documents/private/a.pdf", "file_type": "application/pdf", "upload_token": "signed-receipt"})
+	res := callTool(t, session, "tripsy_documents_attach", map[string]any{"trip_id": "12", "parent_type": "activity", "parent_id": "34", "url": receipt["object_key"], "file_type": "application/pdf", "upload_token": receipt["upload_token"]})
 	if res.IsError {
 		t.Fatal(toolText(res))
 	}
@@ -194,27 +200,35 @@ func TestDocumentInvalidUploadsNeverReachAPI(t *testing.T) {
 			t.Fatal("invalid inline upload accepted")
 		}
 	}
-	// Check the encoded-length guard without serializing 12 MiB through JSON-RPC.
-	in := documentUploadInput{
-		attachmentParentInput: attachmentParentInput{TripID: "1"},
-		Filename:              "a.pdf",
-		ContentType:           "application/pdf",
-		ContentBase64:         strings.Repeat("A", 12<<20),
-	}
-	svc := service{client: api.NewClient("https://api.test", "test-token")}
-	svc.client.HTTPClient = &http.Client{Transport: documentRoundTripper(func(*http.Request) (*http.Response, error) {
-		t.Fatal("oversized upload reached the API")
-		return nil, nil
-	})}
-	if _, _, err := svc.documentUpload(t.Context(), nil, in); err == nil || !strings.Contains(err.Error(), "upload_prepare") {
-		t.Fatalf("expected oversized upload guidance, got %v", err)
-	}
 	if calls != 0 {
 		t.Fatal("invalid input reached API")
 	}
 	res := callTool(t, session, "tripsy_documents_get", map[string]any{"id": "56"})
 	if !res.IsError || !strings.Contains(toolText(res), "403") {
 		t.Fatal(toolText(res))
+	}
+}
+
+func TestOversizedInlineDocumentsNeverReachAPI(t *testing.T) {
+	client := api.NewClient("https://api.test", "test-token")
+	client.HTTPClient = &http.Client{Transport: documentRoundTripper(func(*http.Request) (*http.Response, error) {
+		t.Error("oversized upload reached API")
+		return nil, fmt.Errorf("unexpected request")
+	})}
+	s := service{client: client}
+	// Check size boundaries directly, without serializing multi-megabyte MCP messages.
+	limit := base64.StdEncoding.EncodedLen(maxInlineDocumentBytes)
+	// Without padding, limit decodes to one byte too many. Reject limit+1 before decoding.
+	for _, length := range []int{limit, limit + 1} {
+		_, _, err := s.documentUpload(t.Context(), nil, documentUploadInput{
+			attachmentParentInput: attachmentParentInput{TripID: "1"},
+			Filename:              "a.pdf",
+			ContentType:           "application/pdf",
+			ContentBase64:         strings.Repeat("A", length),
+		})
+		if err == nil || !strings.Contains(err.Error(), "8 MiB") || (length > limit && !strings.Contains(err.Error(), "upload_prepare")) {
+			t.Fatalf("encoded length %d: expected size error, got %v", length, err)
+		}
 	}
 }
 

@@ -161,7 +161,7 @@ setup_path() {
   esac
 
   local path_line="export PATH=\"$BIN_DIR:\$PATH\""
-  if [[ -f "$shell_rc" ]] && grep -qF "$BIN_DIR" "$shell_rc" 2>/dev/null; then
+  if [[ -f "$shell_rc" ]] && grep -qxF "$path_line" "$shell_rc" 2>/dev/null; then
     info "PATH already configured in $shell_rc"
   else
     {

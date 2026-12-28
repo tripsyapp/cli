@@ -292,12 +292,16 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 	// discovery timeout. Bound this request by the test lifetime instead.
 	res := sendDiscoveryTestRequest(t, t.Context(), hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
 	defer res.Body.Close()
+	// An SSE keepalive can flush HTTP 200 before the upload tool has run.
+	reply, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if res.StatusCode != http.StatusOK || !prepared.Load() {
 		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
 	}
-	reply, err := io.ReadAll(res.Body)
-	if err != nil || !strings.Contains(string(reply), "Tripsy API returned HTTP 422") || strings.Contains(string(reply), "test stops before uploading bytes") {
-		t.Errorf("unexpected upload preparation error response (read error: %v)", err)
+	if !strings.Contains(string(reply), "Tripsy API returned HTTP 422") || strings.Contains(string(reply), "test stops before uploading bytes") {
+		t.Error("unexpected upload preparation error response")
 	}
 }
 
@@ -307,7 +311,9 @@ func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httpt
 	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
-	registerMCPHTTPHandlers(mux, "/mcp", protected)
+	if _, err := registerMCPHTTPHandlers(mux, "/mcp", protected); err != nil {
+		t.Fatal(err)
+	}
 	return httptest.NewServer(mux)
 }
 

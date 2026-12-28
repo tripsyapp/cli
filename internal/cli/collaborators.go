@@ -135,7 +135,7 @@ func validateFlags(fs *flagSet, fields []string) error {
 
 // Both --data and --set contain permission fields, not the outer request body.
 func guestPermissionsPayload(fs *flagSet, fields []string, target any) error {
-	payload, err := buildPayload(fs, fields)
+	payload, err := payloadFromFlags(fs, fields)
 	if err != nil {
 		return err
 	}

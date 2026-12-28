@@ -35,15 +35,17 @@ func TestRequestSendsTokenAndParsesJSON(t *testing.T) {
 func TestRequestCanSendBearerToken(t *testing.T) {
 	client := NewClient("https://api.test", "oauth-token")
 	client.AuthScheme = "Bearer"
+	var headers []string
 	client.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if got, want := r.Header.Get("Authorization"), "Bearer oauth-token"; got != want {
-			t.Fatalf("Authorization = %q, want %q", got, want)
-		}
+		headers = append(headers, r.Header.Get("Authorization"))
 		return jsonResponse(http.StatusOK, map[string]any{"ok": true}), nil
 	})}
 
 	if _, err := client.Request(context.Background(), "GET", "/v1/me", nil, nil); err != nil {
 		t.Fatal(err)
+	}
+	if len(headers) != 1 || headers[0] != "Bearer oauth-token" {
+		t.Fatalf("expected one authorized request, got %q", headers)
 	}
 }
 
