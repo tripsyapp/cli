@@ -23,7 +23,29 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # Keep race-instrumented objects separate from ordinary builds and installs.
+          cache-dependency-path: |
+            go.sum
+            go.mod
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+  quality:
+    name: Lint, vet and build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       - name: Lint workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
@@ -33,9 +55,6 @@ jobs:
 
       - name: Vet
         run: make vet
-
-      - name: Test
-        run: go test -race ./...
 
       - name: Vulnerability check
         run: make vulncheck
@@ -49,21 +68,33 @@ jobs:
   container:
     name: Check runtime image
     runs-on: ubuntu-latest
+    env:
+      # Avoid competing with Docker for disk I/O while extracting the database.
+      TRIVY_CACHE_DIR: /dev/shm/trivy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build and check server startup
-        run: |
-          docker build --pull -t tripsy-mcp:ci .
-          docker run --rm -d --name tripsy-check -p 127.0.0.1:8080:8080 tripsy-mcp:ci
-          trap 'docker stop tripsy-check' EXIT
-          curl -fsS --retry 5 --retry-all-errors --max-time 5 http://127.0.0.1:8080/healthz | grep -Fx ok
-      - name: Check runtime packages
+      - name: Build image and prepare vulnerability scanner
         run: |
           set -euo pipefail
+          docker build --pull -t tripsy-mcp:ci . &
+          build_pid=$!
+
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tar.gz
           echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz" | sha256sum -c -
           tar -xzf trivy.tar.gz trivy
+          TMPDIR=/dev/shm ./trivy image --download-db-only
+          wait "$build_pid"
+
+      - name: Check server startup
+        run: |
+          docker run --rm -d --name tripsy-check -p 127.0.0.1:8080:8080 tripsy-mcp:ci
+          trap 'docker stop tripsy-check' EXIT
+          curl -fsS --retry 5 --retry-all-errors --max-time 5 http://127.0.0.1:8080/healthz | grep -Fx ok
+
+      - name: Check runtime packages
+        run: |
+          cd "$RUNNER_TEMP"
           ./trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --output "$RUNNER_TEMP/scan.json" --format json tripsy-mcp:ci
 
   registry:

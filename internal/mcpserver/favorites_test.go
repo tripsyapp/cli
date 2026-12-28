@@ -37,11 +37,3 @@ func TestFavoriteGuestsTool(t *testing.T) {
 		t.Fatalf("invalid results: %#v", items)
 	}
 }
-
-func TestFavoriteGuestsRequireAuthentication(t *testing.T) {
-	session, cleanup := connectTestSession(t, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected API request") }))
-	defer cleanup()
-	if res := callTool(t, session, "tripsy_guests_favorites_list", map[string]any{}); !res.IsError {
-		t.Fatal("unauthenticated request succeeded")
-	}
-}

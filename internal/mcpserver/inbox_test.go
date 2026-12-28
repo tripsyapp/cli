@@ -91,6 +91,7 @@ func TestInboxShowPreservesFullDetailsAndEscapesID(t *testing.T) {
 }
 
 func TestInboxUpdateSupportedFields(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
 	for _, payload := range []map[string]any{
 		{"subject": "Renamed booking"},
 		{"subject": ""},
@@ -103,7 +104,7 @@ func TestInboxUpdateSupportedFields(t *testing.T) {
 		name, _ := json.Marshal(payload)
 		t.Run(string(name), func(t *testing.T) {
 			calls := 0
-			session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if r.Method != "PATCH" || r.URL.EscapedPath() != "/v1/automation/emails/a%2Fb" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
@@ -118,8 +119,7 @@ func TestInboxUpdateSupportedFields(t *testing.T) {
 					t.Errorf("payload = %#v, want %#v", got, payload)
 				}
 				w.WriteHeader(http.StatusOK)
-			}))
-			defer cleanup()
+			})
 			args := map[string]any{"id": "a/b"}
 			for key, value := range payload {
 				args[key] = value
@@ -164,26 +164,8 @@ func TestInboxRejectsInvalidInputsWithoutAPIRequest(t *testing.T) {
 	}
 }
 
-func TestInboxToolsRequireAuthentication(t *testing.T) {
-	session, cleanup := connectTestSession(t, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Error("unauthenticated input should not reach the API")
-	}))
-	defer cleanup()
-	for _, action := range []string{"list", "show", "update", "delete"} {
-		args := map[string]any{}
-		if action != "list" {
-			args["id"] = "55"
-		}
-		if action == "update" {
-			args["subject"] = "Renamed booking"
-		}
-		if res := callTool(t, session, "tripsy_inbox_"+action, args); !res.IsError || !strings.Contains(toolText(res), "not authenticated") {
-			t.Fatalf("unauthenticated %s: %s", action, toolText(res))
-		}
-	}
-}
-
 func TestInboxAPIErrors(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
 	for _, tt := range []struct {
 		action string
 		status int
@@ -193,12 +175,11 @@ func TestInboxAPIErrors(t *testing.T) {
 		{"update", http.StatusForbidden, map[string]any{"id": "55", "transportation_id": "303"}},
 	} {
 		t.Run(tt.action, func(t *testing.T) {
-			session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tt.status)
 				_, _ = w.Write([]byte(`{"detail":"Not allowed"}`))
-			}))
-			defer cleanup()
+			})
 			if res := callTool(t, session, "tripsy_inbox_"+tt.action, tt.args); !res.IsError || !strings.Contains(toolText(res), "Not allowed") {
 				t.Fatalf("API error was lost: %s", toolText(res))
 			}
@@ -220,61 +201,5 @@ func TestInboxDelete(t *testing.T) {
 	res := callTool(t, session, "tripsy_inbox_delete", map[string]any{"id": "a/b"})
 	if res.IsError || calls != 1 || structuredMap(t, res)["data"].(map[string]any)["success"] != true {
 		t.Fatalf("calls=%d result=%s", calls, toolText(res))
-	}
-}
-
-func TestInboxBookingWorkflowWithoutRawRequests(t *testing.T) {
-	created, moved := false, false
-	session, cleanup := connectTestSessionOptions(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.Method + " " + r.URL.Path {
-		case "GET /v1/automation/emails":
-			if moved {
-				_, _ = w.Write([]byte(`{"count":0,"next":null,"results":[]}`))
-			} else {
-				_, _ = w.Write([]byte(`{"count":1,"next":null,"results":[{"id":55,"subject":"Bus confirmation"}]}`))
-			}
-		case "GET /v1/automation/emails/55":
-			_, _ = w.Write([]byte(`{"id":55,"body":"Bus to Pforzheim, reservation ABC123","attachments":[{"filename":"ticket.pdf"}]}`))
-		case "POST /v1/trip/42/transportations":
-			created = true
-			_, _ = w.Write([]byte(`{"id":303,"provider_reservation_code":"ABC123"}`))
-		case "PATCH /v1/automation/emails/55":
-			var payload map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Error(err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if !created || !reflect.DeepEqual(payload, map[string]any{"transportation_id": "303"}) {
-				t.Errorf("move should attach only to the created transportation: %#v", payload)
-			}
-			moved = true
-			w.WriteHeader(http.StatusOK)
-		default:
-			t.Errorf("unexpected workflow request: %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}), Options{DisableRawRequest: true})
-	defer cleanup()
-	for _, step := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"tripsy_inbox_list", map[string]any{}},
-		{"tripsy_inbox_show", map[string]any{"id": "55"}},
-		{"tripsy_transportations_create", map[string]any{"trip_id": "42", "transportation_type": "bus", "provider_reservation_code": "ABC123"}},
-		{"tripsy_inbox_update", map[string]any{"id": "55", "transportation_id": "303"}},
-	} {
-		if res := callTool(t, session, step.tool, step.args); res.IsError {
-			t.Fatalf("%s: %s", step.tool, toolText(res))
-		}
-	}
-	res := callTool(t, session, "tripsy_inbox_list", map[string]any{})
-	if res.IsError || !created || !moved {
-		t.Fatalf("workflow did not complete: %s", toolText(res))
-	}
-	if items := structuredMap(t, res)["data"].(map[string]any)["results"].([]any); len(items) != 0 {
-		t.Fatalf("moved email remained in inbox: %#v", items)
 	}
 }

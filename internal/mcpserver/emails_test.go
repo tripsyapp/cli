@@ -7,6 +7,17 @@ import (
 )
 
 func TestAttachedEmailTools(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{DisableRawRequest: true})
+	listed, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tripsy_emails_list", "tripsy_emails_show"} {
+		tool := findTool(listed.Tools, name)
+		if tool == nil || !tool.Annotations.ReadOnlyHint {
+			t.Fatalf("missing read tool %s", name)
+		}
+	}
 	for _, parent := range []string{"trip", "activity", "hosting", "transportation"} {
 		t.Run(parent, func(t *testing.T) {
 			base := "/v2/trip/12"
@@ -16,7 +27,7 @@ func TestAttachedEmailTools(t *testing.T) {
 				input["parent_id"] = "34"
 			}
 			calls := 0
-			session, cleanup := connectTestSessionOptions(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if r.Header.Get("Authorization") != "Token test-token" || r.Method != "GET" {
 					t.Errorf("unexpected authentication or method")
@@ -34,18 +45,7 @@ func TestAttachedEmailTools(t *testing.T) {
 					t.Errorf("unexpected path %s", r.URL)
 					http.NotFound(w, r)
 				}
-			}), Options{DisableRawRequest: true})
-			defer cleanup()
-			listed, err := session.ListTools(testContext(t), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"tripsy_emails_list", "tripsy_emails_show"} {
-				tool := findTool(listed.Tools, name)
-				if tool == nil || !tool.Annotations.ReadOnlyHint {
-					t.Fatalf("missing read tool %s", name)
-				}
-			}
+			})
 			res := callTool(t, session, "tripsy_emails_list", input)
 			if res.IsError {
 				t.Fatal(toolText(res))

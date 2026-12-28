@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -182,7 +183,7 @@ func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 	for _, path := range []string{"/", "/mcp"} {
 		for _, tt := range tests {
 			t.Run(path+"/"+tt.name, func(t *testing.T) {
-				res := sendDiscoveryTestRequest(t, hosted.URL+path, tt.method, tt.body, tt.authorization)
+				res := sendDiscoveryTestRequest(t, testContext(t), hosted.URL+path, tt.method, tt.body, tt.authorization)
 				defer res.Body.Close()
 				wantStatus := tt.status
 				if wantStatus == 0 {
@@ -205,7 +206,7 @@ func TestAnonymousMCPRequestsCannotInvokeTools(t *testing.T) {
 		t.Fatalf("unauthorized requests made %d API calls", got)
 	}
 	for _, path := range []string{"/", "/mcp"} {
-		res := sendDiscoveryTestRequest(t, hosted.URL+path, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer invalid")
+		res := sendDiscoveryTestRequest(t, testContext(t), hosted.URL+path, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer invalid")
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), testResourceMetadataURL) {
 			t.Fatalf("invalid supplied discovery token: status %d, headers %v", res.StatusCode, res.Header)
@@ -241,8 +242,10 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 	hosted := newDiscoveryTestServer(t, apiServer.URL, true)
 	defer hosted.Close()
 
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":%q}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
-	res := sendDiscoveryTestRequest(t, hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":"%s"}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
+	// Race instrumentation can take longer to process 8 MiB than the short
+	// discovery timeout. Bound this request by the test lifetime instead.
+	res := sendDiscoveryTestRequest(t, t.Context(), hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK || !prepared.Load() {
 		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
@@ -259,12 +262,12 @@ func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httpt
 	return httptest.NewServer(mux)
 }
 
-func sendDiscoveryTestRequest(t *testing.T, endpoint, method, body, authorization string) *http.Response {
+func sendDiscoveryTestRequest(t *testing.T, ctx context.Context, endpoint, method, body, authorization string) *http.Response {
 	t.Helper()
 	if method == "" {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(testContext(t), method, endpoint, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

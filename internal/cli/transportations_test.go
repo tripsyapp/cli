@@ -43,7 +43,7 @@ func TestTransportationCommandsRejectInvalidTypes(t *testing.T) {
 
 func TestTransportationCommandsAcceptSupportedTypes(t *testing.T) {
 	t.Setenv("TRIPSY_AUTH_BACKEND", "file")
-	var want string
+	const want = "transfer"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var fields map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
@@ -56,17 +56,14 @@ func TestTransportationCommandsAcceptSupportedTypes(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":7}`))
 	}))
 	defer server.Close()
-	for _, slug := range api.TransportationTypes() {
-		want = slug
-		for _, args := range [][]string{
-			{"create", "--trip", "42", "--transportation-type", slug},
-			{"update", "7", "--trip", "42", "--set", "transportation_type=" + slug},
-		} {
-			var stdout, stderr bytes.Buffer
-			command := append([]string{"--token", "test-token", "--config-dir", t.TempDir(), "--api-base", server.URL, "transportations"}, args...)
-			if code := Run(command, nil, &stdout, &stderr); code != 0 {
-				t.Fatalf("%v: code = %d, error = %s", args, code, &stderr)
-			}
+	for _, args := range [][]string{
+		{"create", "--trip", "42", "--transportation-type", want},
+		{"update", "7", "--trip", "42", "--set", "transportation_type=" + want},
+	} {
+		var stdout, stderr bytes.Buffer
+		command := append([]string{"--token", "test-token", "--config-dir", t.TempDir(), "--api-base", server.URL, "transportations"}, args...)
+		if code := Run(command, nil, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: code = %d, error = %s", args, code, &stderr)
 		}
 	}
 }

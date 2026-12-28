@@ -8,10 +8,19 @@ import (
 )
 
 func TestTravelStatusUpdateMe(t *testing.T) {
+	session, setHandler := connectTableSession(t, Options{})
+	tools, err := session.ListTools(testContext(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := toolSchemaString(t, findTool(tools.Tools, "tripsy_collaborators_update"))
+	if !strings.Contains(schema, "is_travelling") || !strings.Contains(schema, "me to resolve") {
+		t.Fatal("missing travel schema guidance")
+	}
 	for _, travelling := range []bool{false, true} {
 		t.Run(map[bool]string{false: "following", true: "travelling"}[travelling], func(t *testing.T) {
 			calls := 0
-			session, cleanup := connectTestSession(t, "test-token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			setHandler(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == "GET" && r.URL.Path == "/v1/me" {
@@ -29,16 +38,7 @@ func TestTravelStatusUpdateMe(t *testing.T) {
 					t.Errorf("unexpected permissions: %#v", data)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"user_id": 7, "permissions": data})
-			}))
-			defer cleanup()
-			tools, err := session.ListTools(testContext(t), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			schema := toolSchemaString(t, findTool(tools.Tools, "tripsy_collaborators_update"))
-			if !strings.Contains(schema, "is_travelling") || !strings.Contains(schema, "me to resolve") {
-				t.Fatal("missing travel schema guidance")
-			}
+			})
 			res := callTool(t, session, "tripsy_collaborators_update", map[string]any{"trip_id": "42", "user_id": "me", "permissions": map[string]any{"is_travelling": travelling}})
 			if res.IsError || calls != 2 {
 				t.Fatalf("calls=%d result=%s", calls, toolText(res))

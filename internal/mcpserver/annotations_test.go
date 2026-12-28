@@ -15,6 +15,7 @@ var submissionAnnotationCases = []struct {
 	{"tripsy_activities_update", false, true, false},
 	{"tripsy_categories_create", false, false, false},
 	{"tripsy_categories_update", false, true, false},
+	{"tripsy_collaborators_delete", false, true, false},
 	{"tripsy_collaborators_invite", false, true, true},
 	{"tripsy_collaborators_update", false, true, false},
 	{"tripsy_documents_attach", false, false, true},

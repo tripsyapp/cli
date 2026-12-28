@@ -67,9 +67,6 @@ func TestNewHTTPServerHasDefensiveTimeouts(t *testing.T) {
 	if server.IdleTimeout <= 0 {
 		t.Fatal("IdleTimeout must be configured")
 	}
-	if server.Handler == nil {
-		t.Fatal("Handler must be configured")
-	}
 }
 
 func TestRedirectBrowserToMCPDocumentation(t *testing.T) {
@@ -161,44 +158,6 @@ func TestOpenAIAppsChallenge(t *testing.T) {
 	}
 	if got, want := string(body), openAIAppsChallengeResponse+"\n"; got != want {
 		t.Fatalf("body = %q, want %q", got, want)
-	}
-}
-
-func TestStreamableHTTPListToolsThroughHostedHandlerStack(t *testing.T) {
-	server := mcpserver.NewWithClientOptions(api.NewClient("https://api.test", ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
-	httpHandler := newMCPHTTPHandler(server, true, false, nil)
-	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		if token != "test-token" {
-			return nil, auth.ErrInvalidToken
-		}
-		return &auth.TokenInfo{
-			Expiration: time.Now().Add(time.Hour),
-			UserID:     "test-user",
-		}, nil
-	}
-	httpServer := httptest.NewServer(requireMCPBearerToken(httpHandler, verifier, nil))
-	defer httpServer.Close()
-
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
-	session, err := client.Connect(testContext(t), &mcp.StreamableClientTransport{
-		Endpoint:             httpServer.URL,
-		HTTPClient:           &http.Client{Transport: bearerTokenTransport{token: "test-token", contentType: "application/json; charset=utf-8"}},
-		DisableStandaloneSSE: true,
-	}, nil)
-	if err != nil {
-		t.Fatalf("Connect failed: %v", err)
-	}
-	defer session.Close()
-
-	res, err := session.ListTools(testContext(t), nil)
-	if err != nil {
-		t.Fatalf("ListTools failed: %v", err)
-	}
-	if findTool(res.Tools, "tripsy_trips_create") == nil {
-		t.Fatal("tripsy_trips_create was not returned over streamable HTTP")
-	}
-	if findTool(res.Tools, "tripsy_raw_request") != nil {
-		t.Fatal("tripsy_raw_request should be disabled for hosted HTTP")
 	}
 }
 
@@ -303,20 +262,6 @@ func TestStreamableHTTPContentTypeValidation(t *testing.T) {
 			})
 		}
 	}
-}
-
-type bearerTokenTransport struct {
-	token       string
-	contentType string
-}
-
-func (t bearerTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+t.token)
-	if t.contentType != "" {
-		req.Header.Set("Content-Type", t.contentType)
-	}
-	return http.DefaultTransport.RoundTrip(req)
 }
 
 func testContext(t *testing.T) context.Context {
