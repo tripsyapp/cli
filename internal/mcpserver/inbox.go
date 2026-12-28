@@ -33,7 +33,7 @@ func (s *service) inboxShow(ctx context.Context, req *mcp.CallToolRequest, in in
 	if strings.TrimSpace(in.ID) == "" {
 		return nil, nil, errIDRequired
 	}
-	return s.readEmail(ctx, req, "/v1/automation/emails/"+apiPathSegment(in.ID), "Inbox email "+in.ID, in.emailShowOptions)
+	return s.readEmail(ctx, req, "/v1/automation/emails/"+apiPathSegment(in.ID), in.ID, "Inbox email "+in.ID, in.emailShowOptions)
 }
 
 func (s *service) inboxUpdate(ctx context.Context, req *mcp.CallToolRequest, in inboxUpdateInput) (*mcp.CallToolResult, any, error) {
