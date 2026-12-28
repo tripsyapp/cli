@@ -456,6 +456,8 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 	if err := requireToken(client); err != nil {
 		return nil, nil, err
 	}
+	ctx, cancel := listContext(ctx)
+	defer cancel()
 	currentUserID, err := currentAccountID(ctx, req, client)
 	if err != nil {
 		return nil, nil, err

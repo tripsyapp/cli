@@ -212,7 +212,7 @@ func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts 
 }
 
 func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger *slog.Logger) http.Handler {
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:      stateless,
@@ -222,6 +222,9 @@ func newMCPHTTPHandler(server *mcp.Server, stateless, jsonResponse bool, logger 
 		// Leave room for an 8 MiB inline document after base64 encoding and JSON framing.
 		MaxRequestBodyBytes: 16 << 20,
 	})
+	if stateless {
+		handler = mcpserver.CancelListsOnDisconnect(handler)
+	}
 	return http.NewCrossOriginProtection().Handler(limitLargePosts(handler, 4))
 }
 
