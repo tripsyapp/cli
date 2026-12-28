@@ -361,6 +361,8 @@ tripsy activities update --trip TRIP_ID ACTIVITY_ID --notes "Bring tickets" --ch
 tripsy activities delete --trip TRIP_ID ACTIVITY_ID --json
 ```
 
+For a trip-wide activity review, call `tripsy_activities_list` with `{"trip_id":"42"}` and use the combined pages in `structuredContent.data.results`. Skip per-item reads when the list already has the fields you need. Use `tripsy_activities_show` for one activity or to check an edit.
+
 Useful activity fields: `activity_type`, `period`, `starts_at`, `ends_at`, `all_day`, `name`, `description`, `phone`, `website`, `checked`, `address`, `longitude`, `latitude`, `notes`, `timezone`, `provider_reservation_code`, `price`, `currency`, and `assigned_users`.
 
 Use `provider_reservation_code` for the provider-issued reservation, confirmation, or booking code for the activity, such as a tour confirmation number or restaurant booking code.
@@ -418,7 +420,9 @@ tripsy transportations update --trip OLD_TRIP_ID TRANSPORTATION_ID --update-trip
 
 ## Collaborators
 
-List collaborators and pending invitations:
+For a guest overview across trips you’re travelling on, reuse the `guests` arrays in the full `tripsy_trips_list` response or `tripsy trips list --quiet`. Keep `joined` and `permissions` for each guest on each trip. Only guest managers see pending invitees (`joined: false`). Avoid inferring membership or access from an absent guest or roster.
+
+For one trip, a missing roster or verification after a change, request a fresh list with `tripsy_collaborators_list` or the CLI.
 
 ```sh
 tripsy collaborators --trip TRIP_ID --json
