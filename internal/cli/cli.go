@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tripsyapp/cli/v2/internal/api"
@@ -1636,6 +1637,29 @@ func (a *app) emails(ctx context.Context, args []string) error {
 	}
 }
 
+// Show the list's previews without fetching original messages and their files.
+// Email content is untrusted. Escape terminal controls and skip nested values.
+func formatInboxDetails(items []any) string {
+	if len(items) == 0 {
+		return "No inbox.\n"
+	}
+	var b strings.Builder
+	for _, item := range items {
+		email := objectMap(item)
+		b.WriteString("Inbox email\n")
+		for _, field := range []string{"id", "date", "subject", "body_preview", "attachments_count"} {
+			switch v := email[field].(type) {
+			case string:
+				quoted := strconv.Quote(v)
+				fmt.Fprintf(&b, "  %s: %s\n", field, quoted[1:len(quoted)-1])
+			case json.Number:
+				fmt.Fprintf(&b, "  %s: %s\n", field, v)
+			}
+		}
+	}
+	return b.String()
+}
+
 func (a *app) inbox(ctx context.Context, args []string) error {
 	if err := requireToken(a.client); err != nil {
 		return err
@@ -1646,6 +1670,10 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
+		fs, err := parseFlags(args[1:], "details")
+		if err != nil {
+			return err
+		}
 		resp, err := a.client.RequestAllPages(ctx, "GET", "/v1/automation/emails", nil, nil)
 		if err != nil {
 			return err
@@ -1657,7 +1685,12 @@ func (a *app) inbox(ctx context.Context, args []string) error {
 				{Action: "show", Cmd: "tripsy inbox show <id>"},
 				{Action: "move", Cmd: "tripsy inbox update <id> --trip-id <trip-id>"},
 			},
-			FormatHuman: func() string { return formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count") },
+			FormatHuman: func() string {
+				if fs.Bool("details") {
+					return formatInboxDetails(results(resp.Data))
+				}
+				return formatObjects("Inbox", resp.Data, "id", "date", "subject", "attachments_count")
+			},
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -2460,7 +2493,7 @@ func commandCatalog() []commandSpec {
 			Usage:       "tripsy inbox <list|show|update|delete>",
 			Summary:     "Review automation emails that still need manual handling.",
 			Subcommands: []string{"list", "show", "update", "delete"},
-			Examples:    []string{"tripsy inbox update 55 --trip-id 42", "tripsy inbox update 55 --subject 'Renamed itinerary email'"},
+			Examples:    []string{"tripsy inbox list --details", "tripsy inbox update 55 --trip-id 42", "tripsy inbox update 55 --subject 'Renamed itinerary email'"},
 		},
 		{
 			Name:        "documents",
