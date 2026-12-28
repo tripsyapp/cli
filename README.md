@@ -107,7 +107,7 @@ Run `tripsy commands` for the current command catalog, or `tripsy commands --jso
 | `tripsy collaborators` | Manage trip guests and permissions. | `list`, `invite`, `update`, `delete` |
 | `tripsy guests` | List account favorite guests and pending invitations. | `favorites` |
 | `tripsy emails` | Manage alternative email addresses. | `list`, `add`, `delete` |
-| `tripsy booking-emails` | Read original booking emails attached to a trip or item. | `list`, `show` |
+| `tripsy booking-emails` | Read booking emails attached to a trip or item. In a terminal, `show` keeps the body and file metadata. Add `--json` or `--quiet` to include file payloads. Pipes and redirected files retain all fields. | `list`, `show` |
 | `tripsy inbox` | Review automation emails that still need manual handling. | `list`, `show`, `update`, `delete` |
 | `tripsy documents` | Get download URLs, move documents, attach links, upload files, and delete documents. | `list`, `show`, `get`, `update`, `attach`, `upload`, `delete` |
 | `tripsy uploads` | Create raw backend-signed S3 upload URLs. | `create` |
