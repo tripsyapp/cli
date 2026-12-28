@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -44,6 +45,19 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("Tripsy API returned HTTP %d: %s", e.StatusCode, body)
 }
 
+// The Go default keeps only two idle HTTP/1.1 connections per host. Keep
+// enough for parallel MCP reads without changing the process-wide defaults,
+// the overall idle limit, the idle timeout or HTTP/2 negotiation.
+var sharedTransport = sync.OnceValue(func() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil // Continue using the custom default RoundTripper.
+	}
+	transport := base.Clone()
+	transport.MaxIdleConnsPerHost = 16
+	return transport
+})
+
 func NewClient(baseURL, token string) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultBaseURL
@@ -52,7 +66,9 @@ func NewClient(baseURL, token string) *Client {
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Token:   token,
 		HTTPClient: &http.Client{
-			Timeout: 60 * time.Second, CheckRedirect: checkRedirect,
+			Transport:     sharedTransport(),
+			Timeout:       60 * time.Second,
+			CheckRedirect: checkRedirect,
 		},
 	}
 }
