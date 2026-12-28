@@ -76,6 +76,26 @@ func TestAnonymousMCPDiscoveryThenAuthenticatedCalls(t *testing.T) {
 				if findTool(tools.Tools, "tripsy_trips_create") == nil || findTool(tools.Tools, "tripsy_raw_request") != nil {
 					t.Fatal("unexpected public tool catalog")
 				}
+				if session.InitializeResult().ProtocolVersion != tt.version {
+					t.Fatalf("negotiated %q, want %q", session.InitializeResult().ProtocolVersion, tt.version)
+				}
+				wantPosts := int64(1)
+				if tt.version == "2026-07-28" {
+					if tools.TTLMs != 60_000 || tools.CacheScope != "private" {
+						t.Fatalf("unexpected tool catalog caching hints: %+v", tools.Cacheable)
+					}
+					wantPosts = 0
+				} else if tools.TTLMs != 0 {
+					t.Fatalf("unexpected legacy TTL %d", tools.TTLMs)
+				}
+				before := transport.posts.Load()
+				repeated, err := session.ListTools(testContext(t), nil)
+				if err != nil || len(repeated.Tools) != len(tools.Tools) {
+					t.Fatalf("repeat ListTools failed or returned another catalog: %v", err)
+				}
+				if got := transport.posts.Load() - before; got != wantPosts {
+					t.Fatalf("repeat ListTools made %d POSTs, want %d", got, wantPosts)
+				}
 				if tt.version == "2025-11-25" {
 					if err := session.Ping(testContext(t), nil); err != nil {
 						t.Fatalf("anonymous Ping: %v", err)
@@ -339,10 +359,14 @@ func sendDiscoveryTestRequest(t *testing.T, ctx context.Context, endpoint, metho
 }
 
 type switchableBearerTransport struct {
+	posts atomic.Int64
 	token atomic.Value
 }
 
 func (transport *switchableBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost {
+		transport.posts.Add(1)
+	}
 	req = req.Clone(req.Context())
 	if token, ok := transport.token.Load().(string); ok && token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
