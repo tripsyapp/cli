@@ -413,6 +413,11 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 		client.AuthScheme = "Bearer"
 		resp, err := client.Request(ctx, "GET", userinfoEndpoint, nil, nil)
 		if err != nil {
+			// An oversized error retains its HTTP status but has no complete
+			// response. Only a fully read rejection may trigger Tripsy fallback.
+			if resp == nil {
+				return nil, err
+			}
 			var apiErr *api.Error
 			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 				return nil, fmt.Errorf("%w: OAuth token rejected", auth.ErrInvalidToken)
