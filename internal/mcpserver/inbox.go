@@ -11,6 +11,11 @@ type inboxIDInput struct {
 	ID string `json:"id" jsonschema:"Automation email id from tripsy_inbox_list."`
 }
 
+type inboxShowInput struct {
+	inboxIDInput
+	emailShowOptions
+}
+
 type inboxUpdateInput struct {
 	ID               string  `json:"id" jsonschema:"Automation email id from tripsy_inbox_list."`
 	Subject          *string `json:"subject,omitempty" jsonschema:"Optional replacement subject. Omitted values preserve the existing subject."`
@@ -24,11 +29,11 @@ func (s *service) inboxList(ctx context.Context, req *mcp.CallToolRequest, _ emp
 	return toolOutput(s.doAllPages(ctx, req, "GET", "/v1/automation/emails", nil, nil, "Inbox emails awaiting manual review"))
 }
 
-func (s *service) inboxShow(ctx context.Context, req *mcp.CallToolRequest, in inboxIDInput) (*mcp.CallToolResult, any, error) {
+func (s *service) inboxShow(ctx context.Context, req *mcp.CallToolRequest, in inboxShowInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
 		return nil, nil, errIDRequired
 	}
-	return toolOutput(s.do(ctx, req, "GET", "/v1/automation/emails/"+apiPathSegment(in.ID), nil, nil, "Inbox email "+in.ID))
+	return s.readEmail(ctx, req, "/v1/automation/emails/"+apiPathSegment(in.ID), "Inbox email "+in.ID, in.emailShowOptions)
 }
 
 func (s *service) inboxUpdate(ctx context.Context, req *mcp.CallToolRequest, in inboxUpdateInput) (*mcp.CallToolResult, any, error) {
