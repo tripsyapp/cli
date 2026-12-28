@@ -21,6 +21,8 @@ type Client struct {
 	Token      string
 	AuthScheme string
 	HTTPClient *http.Client
+
+	emailMetadataOnly bool
 }
 
 type Response struct {
@@ -28,7 +30,10 @@ type Response struct {
 	Data       any
 }
 
-var ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+var (
+	ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
+	ErrResponseSizeLimit  = errors.New("response size limit exceeded, request fewer fields or a shorter range")
+)
 
 type Error struct {
 	StatusCode int
@@ -140,6 +145,10 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	defer resp.Body.Close()
 
+	if c.emailMetadataOnly && resp.StatusCode < 400 {
+		return readBookingEmailPage(resp, remaining)
+	}
+
 	limit := *remaining
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
@@ -153,7 +162,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if resp.StatusCode >= 400 {
 			return nil, &Error{StatusCode: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
+		return nil, ErrResponseSizeLimit
 	}
 	*remaining -= int64(len(raw))
 	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
