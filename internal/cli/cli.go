@@ -655,13 +655,19 @@ func formatObject(title string, data any, fields ...string) string {
 }
 
 func formatFullObject(title string, data any, preferredFields ...string) string {
+	var b strings.Builder
+	displayZones{}.writeFullObject(&b, title, data, preferredFields)
+	return b.String()
+}
+
+func (zones displayZones) writeFullObject(b *strings.Builder, title string, data any, preferredFields []string) {
 	object, ok := data.(map[string]any)
 	if !ok {
-		return output.Pretty(data) + "\n"
+		b.WriteString(output.Pretty(data))
+		b.WriteByte('\n')
+		return
 	}
 
-	zones := displayZones{}
-	var b strings.Builder
 	if title != "" {
 		b.WriteString(title)
 		b.WriteString("\n")
@@ -685,7 +691,6 @@ func formatFullObject(title string, data any, preferredFields ...string) string 
 		b.WriteString(indent(output.Pretty(value), "    "))
 		b.WriteString("\n")
 	}
-	return b.String()
 }
 
 func orderedKeys(object map[string]any, preferredFields []string) []string {
@@ -1366,7 +1371,7 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 
 	switch args[0] {
 	case "list", "ls":
-		fs, err := parseFlags(args[1:], "deleted")
+		fs, err := parseFlags(args[1:], "deleted", "details")
 		if err != nil {
 			return err
 		}
@@ -1381,8 +1386,9 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 		query = spec.readResponseQuery(query)
 		// Terminal tables only need the displayed columns and the zones for local times.
 		human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
+		details := fs.Bool("details") && spec.ReadListPath != "" && !fs.Bool("deleted")
 		explicitFields := fs.Has("fields") || fs.Has("fields-exclude") || fs.Has("without-fields")
-		if human && len(spec.ListTimezones) > 0 && !query.Has("deleted") && !explicitFields {
+		if human && !details && len(spec.ListTimezones) > 0 && !query.Has("deleted") && !explicitFields {
 			query.Set("fields", api.JoinFields(slices.Concat(spec.Columns, spec.ListTimezones)))
 		}
 		resp, err := a.client.RequestAllPages(ctx, "GET", spec.formatReadListPath(apiPathSegment(tripID)), query, nil)
@@ -1396,7 +1402,19 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 				{Action: "show", Cmd: fmt.Sprintf("tripsy %s show --trip %s <id>", spec.Plural, tripID)},
 				{Action: "create", Cmd: fmt.Sprintf("tripsy %s create --trip %s --name <name>", spec.Plural, tripID)},
 			},
-			FormatHuman: func() string { return formatObjects(title(spec.Plural), resp.Data, spec.Columns...) },
+			FormatHuman: func() string {
+				items := results(resp.Data)
+				if !details || len(items) == 0 {
+					return formatObjects(title(spec.Plural), resp.Data, spec.Columns...)
+				}
+				var b strings.Builder
+				zones := displayZones{}
+				heading := title(spec.Singular)
+				for _, item := range items {
+					zones.writeFullObject(&b, heading, item, spec.DetailFields)
+				}
+				return b.String()
+			},
 		})
 	case "show", "get":
 		fs, err := parseFlags(args[1:])
@@ -2461,6 +2479,9 @@ func commandCatalog() []commandSpec {
 
 func resourceCommandSpec(plural, singular, summary, createExample string) commandSpec {
 	gotchas := []string{fmt.Sprintf("Use --trip for every %s command because the public API scopes %s under a trip.", singular, plural)}
+	if plural == "activities" || plural == "hostings" || plural == "transportations" {
+		gotchas = append(gotchas, "Use list --details to print each item in show format in the terminal, with one request per page.")
+	}
 	if plural == "transportations" {
 		gotchas = append(gotchas, api.TransportationTypeGuidance)
 	}
