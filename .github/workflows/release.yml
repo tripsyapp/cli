@@ -1,8 +1,9 @@
 name: Release
 
 on:
-  pull_request:
-    paths: [".github/workflows/release.yml"]
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
@@ -36,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          version="2.3.0-test"
+          version="${GITHUB_REF_NAME#v}"
           date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           module="github.com/tripsyapp/cli/v2/internal/cli"
           ldflags="-s -w -X ${module}.Version=${version} -X ${module}.Commit=${GITHUB_SHA} -X ${module}.Date=${date}"
@@ -68,6 +69,10 @@ jobs:
     name: Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Download archives
@@ -81,10 +86,23 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          version="2.3.0-test"
+          version="${GITHUB_REF_NAME#v}"
           archives=(
             "tripsy_${version}_"{darwin,freebsd,linux,openbsd}_{amd64,arm64}.tar.gz
             "tripsy_${version}_windows_"{amd64,arm64}.zip
           )
           shasum -a 256 -- "${archives[@]}" > checksums.txt
-          shasum -a 256 -c checksums.txt
+
+      - name: Attest release archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/checksums.txt --generate-notes --verify-tag
