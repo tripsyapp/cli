@@ -20,9 +20,14 @@ func TransportationTypes() []string {
 	return strings.Split(transportationTypeSlugs, ", ")
 }
 
+// TransportationTypeError includes the original value for CLI diagnostics.
+type TransportationTypeError string
+
+func (e TransportationTypeError) Error() string { return string(e) }
+
 func validateTransportationType(value string) error {
 	if !slices.Contains(TransportationTypes(), value) {
-		return fmt.Errorf("invalid transportation_type %q; allowed values: %s", value, transportationTypeSlugs)
+		return TransportationTypeError(fmt.Sprintf("invalid transportation_type %q; allowed values: %s", value, transportationTypeSlugs))
 	}
 	return nil
 }
@@ -69,7 +74,7 @@ func validateTransportationFields(method, target string, fields map[string]json.
 	}
 	slug, ok := value.(string)
 	if !ok {
-		return fmt.Errorf("transportation_type must be a string; allowed values: %s", transportationTypeSlugs)
+		return TransportationTypeError("transportation_type must be a string; allowed values: " + transportationTypeSlugs)
 	}
 	return validateTransportationType(slug)
 }

@@ -776,11 +776,11 @@ func TestHostedTokenVerifierFallsBackToTripsyToken(t *testing.T) {
 			t.Fatalf("auth scheme = %v, want Token", got)
 		}
 	}
-	if got := userinfoCalls.Load(); got != 1 {
-		t.Fatalf("userinfo called %d times, want 1", got)
+	if got := userinfoCalls.Load(); got != 2 {
+		t.Fatalf("userinfo called %d times, want 2", got)
 	}
-	if got := apiCalls.Load(); got != 1 {
-		t.Fatalf("Tripsy API called %d times, want 1", got)
+	if got := apiCalls.Load(); got != 2 {
+		t.Fatalf("Tripsy API called %d times, want 2", got)
 	}
 }
 
@@ -807,7 +807,7 @@ func TestHostedTokenVerifierDoesNotFallbackAfterOAuthServerError(t *testing.T) {
 	}
 }
 
-func TestBearerTokenVerifierValidatesAndCachesTripsyToken(t *testing.T) {
+func TestBearerTokenVerifierRechecksTripsyToken(t *testing.T) {
 	var calls atomic.Int32
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -832,8 +832,8 @@ func TestBearerTokenVerifierValidatesAndCachesTripsyToken(t *testing.T) {
 			t.Fatalf("stored token = %v, want repeat-token", got)
 		}
 	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("upstream calls = %d, want 1 (cache should suppress repeats)", got)
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("upstream calls = %d, want 3", got)
 	}
 }
 
@@ -1012,11 +1012,16 @@ func connectTestSessionOptions(t *testing.T, token string, handler http.Handler,
 	apiServer := httptest.NewServer(handler)
 	opts.Version = firstNonEmpty(opts.Version, "test")
 	server := NewWithClientOptions(api.NewClient(apiServer.URL, token), config.NewStore(t.TempDir()), opts)
+	t.Cleanup(apiServer.Close)
+	return connectInMemory(t, server)
+}
+
+func connectInMemory(t *testing.T, server *mcp.Server) (*mcp.ClientSession, func()) {
+	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 
 	serverSession, err := server.Connect(testContext(t), serverTransport, nil)
 	if err != nil {
-		apiServer.Close()
 		t.Fatalf("server.Connect() failed: %v", err)
 	}
 
@@ -1024,14 +1029,12 @@ func connectTestSessionOptions(t *testing.T, token string, handler http.Handler,
 	clientSession, err := client.Connect(testContext(t), clientTransport, nil)
 	if err != nil {
 		serverSession.Close()
-		apiServer.Close()
 		t.Fatalf("client.Connect() failed: %v", err)
 	}
 
 	cleanup := func() {
 		clientSession.Close()
 		serverSession.Close()
-		apiServer.Close()
 	}
 	return clientSession, cleanup
 }

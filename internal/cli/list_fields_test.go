@@ -29,6 +29,10 @@ func TestTerminalListFields(t *testing.T) {
 		{"transportations", transportationResource, terminal, "list", "arrival_at,arrival_timezone,departure_at,departure_timezone,id,name,transportation_type", ""},
 		{"expenses", expenseResource, terminal, "list", "", ""},
 		{"detail", activityResource, terminal, "show 1", "", ""},
+		{"details", activityResource, terminal, "list --details", "", ""},
+		{"details hostings", hostingResource, terminal, "ls --details", "", ""},
+		{"details selected", activityResource, terminal, "list --details --fields name,id", "name,id", ""},
+		{"details excluded", activityResource, terminal, "list --details --without-fields notes", "", "notes"},
 		{"deleted", activityResource, terminal, "list --deleted", "", ""},
 		{"empty", activityResource, terminal, "list --fields=", "", ""},
 		{"selected", activityResource, terminal, "list --fields name,id", "name,id", ""},
@@ -77,6 +81,55 @@ func TestTerminalListPreservesFiltersAndLocalTimes(t *testing.T) {
 	}
 }
 
+func TestTerminalListDetails(t *testing.T) {
+	const first = `{"id":1,"name":"Outbound","departure_at":"2026-06-03T01:00:00Z","departure_timezone":"America/New_York","arrival_at":"2026-06-03T09:00:00Z","arrival_timezone":"Europe/Rome","provider_reservation_code":"XYZ123"}`
+	const second = `{"id":2,"name":"Return","notes":"Desk 3","assigned_users":[7]}`
+	var calls atomic.Int32
+	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v2/trip/42/transportations/" || r.URL.Query().Get("transportationType") != "airplane" || r.URL.Query().Has("fields") {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "2" {
+			fmt.Fprintf(w, `{"results":[%s]}`, second)
+			return
+		}
+		fmt.Fprintf(w, `{"next":"/v2/trip/42/transportations/?transportationType=airplane&page=2","results":[%s]}`, first)
+	})
+	defer cleanup()
+	a.out = output.Options{IsTerminal: true}
+	if err := a.resource(t.Context(), transportationResource, []string{"list", "--details", "--trip", "42", "--transportation-type", "airplane"}); err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	for _, raw := range []string{first, second} {
+		var item map[string]any
+		if err := decodePayload(raw, &item); err != nil {
+			t.Fatal(err)
+		}
+		want += formatFullObject("Transportation", item, transportationResource.DetailFields...)
+	}
+	if got := a.stdout.(*bytes.Buffer).String(); got != want || !strings.Contains(got, "2026-06-02T21:00:00-04:00") || !strings.Contains(got, "2026-06-03T11:00:00+02:00") || calls.Load() != 2 {
+		t.Errorf("got %d requests and output %q, want 2 requests and %q", calls.Load(), got, want)
+	}
+}
+
+func TestListDetailsNoPartialOutput(t *testing.T) {
+	a, cleanup := testAPIApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			w.Header().Set("Content-Length", "100")
+			io.WriteString(w, `{"results":[`)
+			return
+		}
+		io.WriteString(w, `{"next":"/v2/trip/42/activities/?page=2","results":[{"id":1,"notes":"Arrive early"}]}`)
+	})
+	defer cleanup()
+	a.out = output.Options{IsTerminal: true}
+	if err := a.resource(t.Context(), activityResource, []string{"list", "--trip", "42", "--details"}); err == nil || a.stdout.(*bytes.Buffer).Len() != 0 {
+		t.Fatalf("expected a failed list with no output, got %v, %q", err, a.stdout)
+	}
+}
+
 // Model one page over a 2 Mbit/s connection with 25 ms of latency.
 func BenchmarkTerminalActivityList(b *testing.B) {
 	for _, size := range []int{64, 4096} {
@@ -110,6 +163,53 @@ func BenchmarkTerminalActivityList(b *testing.B) {
 				}
 			}
 			b.ReportMetric(float64(transferred.Load())/float64(b.N), "response-B/op")
+		})
+	}
+}
+
+// Compare reviewing all twelve stops in show format over a 50 ms link.
+func BenchmarkTerminalItineraryReview(b *testing.B) {
+	const list = "/v2/trip/42/activities/"
+	rows := make(map[string]string)
+	var items []string
+	for i := 1; i <= 12; i++ {
+		row := fmt.Sprintf(`{"id":%d,"name":"Stop %d","starts_at":"2026-06-03T09:00:00Z","timezone":"Europe/Rome","notes":"Arrive early","provider_reservation_code":"RES%d"}`, i, i, i)
+		items = append(items, row)
+		rows[fmt.Sprintf("/v2/trip/42/activity/%d/", i)] = row
+	}
+	rows[list] = `{"results":[` + strings.Join(items, ",") + `]}`
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := rows[r.URL.RequestURI()]
+		if !ok {
+			http.Error(w, "unexpected URL", http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	a := app{client: api.NewClient(srv.URL, "test-token"), stdout: io.Discard, out: output.Options{IsTerminal: true}}
+	for _, mode := range []string{"show", "list"} {
+		b.Run(mode, func(b *testing.B) {
+			calls.Store(0)
+			var commands [][]string
+			if mode == "show" {
+				for i := range items {
+					commands = append(commands, []string{"show", "--trip", "42", fmt.Sprint(i + 1)})
+				}
+			} else {
+				commands = [][]string{{"list", "--trip", "42", "--details"}}
+			}
+			for b.Loop() {
+				for _, args := range commands {
+					if err := a.resource(b.Context(), activityResource, args); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			b.ReportMetric(float64(calls.Load())/float64(b.N), "requests/op")
 		})
 	}
 }

@@ -217,9 +217,6 @@ func (s *service) status(ctx context.Context, req *mcp.CallToolRequest, in statu
 		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
 		if err != nil {
 			data["api_check"] = "failed"
-			if !remote {
-				data["api_check"] = err.Error()
-			}
 		} else {
 			data["api_check"] = "ok"
 			if in.Verbose {
@@ -233,26 +230,26 @@ func (s *service) status(ctx context.Context, req *mcp.CallToolRequest, in statu
 func (s *service) rawRequest(ctx context.Context, req *mcp.CallToolRequest, in rawRequestInput) (*mcp.CallToolResult, any, error) {
 	method := strings.ToUpper(strings.TrimSpace(in.Method))
 	if method == "" {
-		return nil, nil, fmt.Errorf("method is required")
+		return nil, nil, clientError("method is required")
 	}
 	switch method {
 	case "GET", "POST", "PATCH", "PUT", "DELETE":
 	default:
-		return nil, nil, fmt.Errorf("unsupported method %q; expected GET, POST, PATCH, PUT, or DELETE", method)
+		return nil, nil, clientError(fmt.Sprintf("unsupported method %q; expected GET, POST, PATCH, PUT, or DELETE", method))
 	}
 	rawPath := strings.TrimSpace(in.Path)
 	if rawPath == "" {
-		return nil, nil, fmt.Errorf("path is required")
+		return nil, nil, clientError("path is required")
 	}
 	if !strings.HasPrefix(rawPath, "/") || strings.HasPrefix(rawPath, "//") {
-		return nil, nil, fmt.Errorf("path must be a Tripsy API path beginning with /")
+		return nil, nil, clientError("path must be a Tripsy API path beginning with /")
 	}
 	if strings.ContainsAny(rawPath, "?#") {
-		return nil, nil, fmt.Errorf("path cannot include a query or fragment; supply query parameters in query")
+		return nil, nil, clientError("path cannot include a query or fragment; supply query parameters in query")
 	}
 	route, err := url.ParseRequestURI(rawPath)
 	if err != nil || strings.ContainsAny(route.Path, "\\%?#") || strings.Count(route.Path, "/") != strings.Count(rawPath, "/") {
-		return nil, nil, fmt.Errorf("invalid or ambiguous Tripsy API path")
+		return nil, nil, clientError("invalid or ambiguous Tripsy API path")
 	}
 	if err := allowRawRequestPath(method, route.Path); err != nil {
 		return nil, nil, err
@@ -355,13 +352,13 @@ func (s *service) itineraryGuidance(context.Context, *mcp.CallToolRequest, itine
 func allowRawRequestPath(method, apiPath string) error {
 	cleaned := path.Clean(apiPath)
 	if apiPath != cleaned && apiPath != cleaned+"/" {
-		return fmt.Errorf("path cannot contain empty or relative segments")
+		return clientError("path cannot contain empty or relative segments")
 	}
 	if cleaned == "/v1/automation/emails" || strings.HasPrefix(cleaned, "/v1/automation/emails/") {
-		return fmt.Errorf("inbox endpoints must use the dedicated tripsy_inbox_list, tripsy_inbox_show, tripsy_inbox_update, or tripsy_inbox_delete tools")
+		return clientError("inbox endpoints must use the dedicated tripsy_inbox_list, tripsy_inbox_show, tripsy_inbox_update, or tripsy_inbox_delete tools")
 	}
 	if strings.HasPrefix(cleaned, "/v2/trip/") && strings.Contains(cleaned, "/emails") {
-		return fmt.Errorf("attached email endpoints must use tripsy_emails_list or tripsy_emails_show")
+		return clientError("attached email endpoints must use tripsy_emails_list or tripsy_emails_show")
 	}
 	blocked := map[string]string{
 		"/v1/emails":          "email",
@@ -370,14 +367,14 @@ func allowRawRequestPath(method, apiPath string) error {
 	}
 	for prefix, name := range blocked {
 		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
-			return fmt.Errorf("%s endpoints must use dedicated typed tools", name)
+			return clientError(fmt.Sprintf("%s endpoints must use dedicated typed tools", name))
 		}
 	}
 	if strings.Contains(cleaned, "/documents") {
-		return fmt.Errorf("document endpoints must use the dedicated tripsy_documents tools")
+		return clientError("document endpoints must use the dedicated tripsy_documents tools")
 	}
 	if method == "POST" && isActivityCollectionPath(cleaned) {
-		return fmt.Errorf("activity creates must use tripsy_activities_create so required latitude and longitude validation is applied")
+		return clientError("activity creates must use tripsy_activities_create so required latitude and longitude validation is applied")
 	}
 	return nil
 }
@@ -393,7 +390,7 @@ func (s *service) meShow(ctx context.Context, req *mcp.CallToolRequest, _ emptyI
 
 func (s *service) meUpdate(ctx context.Context, req *mcp.CallToolRequest, in dataInput) (*mcp.CallToolResult, any, error) {
 	if len(in.Data) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	return toolOutput(s.do(ctx, req, "PATCH", "/v1/me", nil, in.Data, "Current user updated"))
 }
@@ -404,7 +401,7 @@ func (s *service) categoriesList(ctx context.Context, req *mcp.CallToolRequest, 
 
 func (s *service) categoryShow(ctx context.Context, req *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", "/v1/categories/"+apiPathSegment(in.ID), nil, nil, "Category "+in.ID))
 }
@@ -412,7 +409,7 @@ func (s *service) categoryShow(ctx context.Context, req *mcp.CallToolRequest, in
 func (s *service) categoryCreate(ctx context.Context, req *mcp.CallToolRequest, in customCategoryCreateInput) (*mcp.CallToolResult, any, error) {
 	payload := customCategoryCreatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	resp, err := s.request(ctx, req, http.MethodPost, "/v1/categories", nil, payload)
 	if err != nil {
@@ -427,18 +424,18 @@ func (s *service) categoryCreate(ctx context.Context, req *mcp.CallToolRequest, 
 
 func (s *service) categoryUpdate(ctx context.Context, req *mcp.CallToolRequest, in customCategoryUpdateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	payload := customCategoryUpdatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	return toolOutput(s.do(ctx, req, "PATCH", "/v1/categories/"+apiPathSegment(in.ID), nil, payload, "Category updated"))
 }
 
 func (s *service) categoryDelete(ctx context.Context, req *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/categories/"+apiPathSegment(in.ID), nil, nil, "Category deleted"))
 }
@@ -473,7 +470,7 @@ func (s *service) filteredTripsList(ctx context.Context, req *mcp.CallToolReques
 
 func (s *service) tripShow(ctx context.Context, req *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", "/v1/trips/"+apiPathSegment(in.ID), api.TripDataQuery(nil), nil, "Trip "+in.ID))
 }
@@ -481,7 +478,7 @@ func (s *service) tripShow(ctx context.Context, req *mcp.CallToolRequest, in idI
 func (s *service) tripCreate(ctx context.Context, req *mcp.CallToolRequest, in tripCreateInput) (*mcp.CallToolResult, any, error) {
 	payload := tripCreatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	if err := validateCoverImageURL(payload); err != nil {
 		return nil, nil, err
@@ -491,10 +488,10 @@ func (s *service) tripCreate(ctx context.Context, req *mcp.CallToolRequest, in t
 
 func (s *service) tripUpdate(ctx context.Context, req *mcp.CallToolRequest, in tripUpdateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	if len(in.Data) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	if err := validateCoverImageURL(in.Data); err != nil {
 		return nil, nil, err
@@ -504,18 +501,18 @@ func (s *service) tripUpdate(ctx context.Context, req *mcp.CallToolRequest, in t
 
 func (s *service) tripDelete(ctx context.Context, req *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "DELETE", "/v1/trips/"+apiPathSegment(in.ID), api.TripDataQuery(nil), nil, "Trip deleted"))
 }
 
 func (s *service) activityCreate(ctx context.Context, req *mcp.CallToolRequest, in activityCreateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" {
-		return nil, nil, fmt.Errorf("trip_id is required")
+		return nil, nil, errTripIDRequired
 	}
 	payload := activityCreatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	if err := requireActivityCoordinates(payload); err != nil {
 		return nil, nil, err
@@ -525,22 +522,22 @@ func (s *service) activityCreate(ctx context.Context, req *mcp.CallToolRequest, 
 
 func (s *service) hostingCreate(ctx context.Context, req *mcp.CallToolRequest, in hostingCreateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" {
-		return nil, nil, fmt.Errorf("trip_id is required")
+		return nil, nil, errTripIDRequired
 	}
 	payload := hostingCreatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	return toolOutput(s.do(ctx, req, "POST", "/v1/trip/"+apiPathSegment(in.TripID)+"/hostings", api.TripDataQuery(nil), payload, "Hosting created"))
 }
 
 func (s *service) transportationCreate(ctx context.Context, req *mcp.CallToolRequest, in transportationCreateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" {
-		return nil, nil, fmt.Errorf("trip_id is required")
+		return nil, nil, errTripIDRequired
 	}
 	payload := transportationCreatePayload(in)
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("data is required")
+		return nil, nil, errDataRequired
 	}
 	return toolOutput(s.do(ctx, req, "POST", "/v1/trip/"+apiPathSegment(in.TripID)+"/transportations", api.TripDataQuery(nil), payload, "Transportation created"))
 }
@@ -566,13 +563,19 @@ func validateCoverImageURL(payload map[string]any) error {
 	}
 	raw, ok := value.(string)
 	if !ok {
-		return fmt.Errorf("cover_image_url must be a string. %s", coverimage.DirectUnsplashGuidance)
+		return clientError(fmt.Sprintf("cover_image_url must be a string. %s", coverimage.DirectUnsplashGuidance))
 	}
-	return coverimage.ValidateDirectUnsplashURL(raw)
+	if err := coverimage.ValidateDirectUnsplashURL(raw); err != nil {
+		return clientError(err.Error())
+	}
+	return nil
 }
 
 func requireActivityCoordinates(payload map[string]any) error {
-	return api.ValidateActivityCoordinates(payload)
+	if err := api.ValidateActivityCoordinates(payload); err != nil {
+		return clientError(err.Error())
+	}
+	return nil
 }
 
 func activityCreatePayload(in activityCreateInput) map[string]any {
@@ -698,7 +701,7 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 	}
 	addTool(server, toolName("tripsy", spec.Prefix, "list"), "List "+pluralTitle, spec.Description+" Supports common list filters."+filterText, readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in subresourceListInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
-			return nil, nil, fmt.Errorf("trip_id is required")
+			return nil, nil, errTripIDRequired
 		}
 		query := subresourceListQuery(in)
 		if spec.FilterParam != "" {
@@ -717,42 +720,42 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 	})
 	addTool(server, toolName("tripsy", spec.Prefix, "show"), "Show "+spec.Title, "Fetch one Tripsy "+strings.ToLower(spec.Title)+" by id.", readOnly(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceIDInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
-			return nil, nil, fmt.Errorf("trip_id is required")
+			return nil, nil, errTripIDRequired
 		}
 		if strings.TrimSpace(in.ID) == "" {
-			return nil, nil, fmt.Errorf("id is required")
+			return nil, nil, errIDRequired
 		}
 		return toolOutput(s.do(ctx, req, "GET", spec.formatReadDetailPath(apiPathSegment(in.TripID), apiPathSegment(in.ID)), spec.readResponseQuery(nil), nil, spec.Title+" "+in.ID))
 	})
 	if !spec.SkipCreate {
 		addTool(server, toolName("tripsy", spec.Prefix, "create"), "Create "+spec.Title, "Create a Tripsy "+strings.ToLower(spec.Title)+". "+spec.CreateAdvice, additive(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceDataInput) (*mcp.CallToolResult, any, error) {
 			if strings.TrimSpace(in.TripID) == "" {
-				return nil, nil, fmt.Errorf("trip_id is required")
+				return nil, nil, errTripIDRequired
 			}
 			if len(in.Data) == 0 {
-				return nil, nil, fmt.Errorf("data is required")
+				return nil, nil, errDataRequired
 			}
 			return toolOutput(s.do(ctx, req, "POST", fmt.Sprintf(spec.ListPath, apiPathSegment(in.TripID)), spec.responseQuery(nil), in.Data, spec.Title+" created"))
 		})
 	}
 	addTool(server, toolName("tripsy", spec.Prefix, "update"), "Update "+spec.Title, "Update a Tripsy "+strings.ToLower(spec.Title)+" by id."+filterText, idempotentWrite(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceUpdateInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
-			return nil, nil, fmt.Errorf("trip_id is required")
+			return nil, nil, errTripIDRequired
 		}
 		if strings.TrimSpace(in.ID) == "" {
-			return nil, nil, fmt.Errorf("id is required")
+			return nil, nil, errIDRequired
 		}
 		if len(in.Data) == 0 {
-			return nil, nil, fmt.Errorf("data is required")
+			return nil, nil, errDataRequired
 		}
 		return toolOutput(s.do(ctx, req, "PATCH", fmt.Sprintf(spec.DetailPath, apiPathSegment(in.TripID), apiPathSegment(in.ID)), spec.responseQuery(nil), in.Data, spec.Title+" updated"))
 	})
 	addTool(server, toolName("tripsy", spec.Prefix, "delete"), "Delete "+spec.Title, "Delete a Tripsy "+strings.ToLower(spec.Title)+" by id.", destructive(), func(ctx context.Context, req *mcp.CallToolRequest, in tripResourceIDInput) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(in.TripID) == "" {
-			return nil, nil, fmt.Errorf("trip_id is required")
+			return nil, nil, errTripIDRequired
 		}
 		if strings.TrimSpace(in.ID) == "" {
-			return nil, nil, fmt.Errorf("id is required")
+			return nil, nil, errIDRequired
 		}
 		return toolOutput(s.do(ctx, req, "DELETE", fmt.Sprintf(spec.DetailPath, apiPathSegment(in.TripID), apiPathSegment(in.ID)), spec.responseQuery(nil), nil, spec.Title+" deleted"))
 	})
@@ -760,7 +763,7 @@ func (s *service) registerResource(server *mcp.Server, spec resourceSpec) {
 
 func (s *service) collaboratorsList(ctx context.Context, req *mcp.CallToolRequest, in tripIDInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.TripID) == "" {
-		return nil, nil, fmt.Errorf("trip_id is required")
+		return nil, nil, errTripIDRequired
 	}
 	return toolOutput(s.doAllPages(ctx, req, "GET", "/v1/trip/"+apiPathSegment(in.TripID)+"/collaborators", nil, nil, "Collaborators"))
 }

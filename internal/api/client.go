@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,8 @@ type Response struct {
 	StatusCode int
 	Data       any
 }
+
+var ErrSubscriptionUpdate = errors.New("subscription status cannot be changed through CLI or MCP")
 
 type Error struct {
 	StatusCode int
@@ -105,7 +108,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if json.Unmarshal(encoded, &fields) == nil {
 			for _, field := range []string{"is_premium", "premium_expiration_date"} {
 				if _, present := fields[field]; present {
-					return nil, fmt.Errorf("subscription status cannot be changed through CLI or MCP")
+					return nil, ErrSubscriptionUpdate
 				}
 			}
 			if err := validateTransportationFields(method, target, fields); err != nil {

@@ -69,14 +69,14 @@ func (s *service) documentShow(ctx context.Context, req *mcp.CallToolRequest, in
 		return nil, nil, err
 	}
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", path+"/"+apiPathSegment(in.ID), nil, nil, "Document metadata"))
 }
 
 func (s *service) documentGet(ctx context.Context, req *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "GET", "/v1/documents/"+apiPathSegment(in.ID)+"/get", nil, nil, "Temporary document download URL"))
 }
@@ -90,10 +90,10 @@ func (s *service) documentAttach(ctx context.Context, req *mcp.CallToolRequest, 
 	if fileType == "url" {
 		u, err := url.Parse(in.URL)
 		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-			return nil, nil, fmt.Errorf("link documents require an HTTP(S) URL")
+			return nil, nil, clientError("link documents require an HTTP(S) URL")
 		}
 	} else if !validDocumentObjectKey(in.URL) || strings.TrimSpace(in.UploadToken) == "" {
-		return nil, nil, fmt.Errorf("file documents require object_key and upload_token from tripsy_documents_upload_prepare")
+		return nil, nil, clientError("file documents require object_key and upload_token from tripsy_documents_upload_prepare")
 	}
 	payload := map[string]any{"url": in.URL, "file_type": fileType, "title": in.Title, "description": in.Description, "thumb_url": in.ThumbURL, "favicon_url": in.FaviconURL}
 	if in.UploadToken != "" {
@@ -104,7 +104,7 @@ func (s *service) documentAttach(ctx context.Context, req *mcp.CallToolRequest, 
 
 func (s *service) documentUpdate(ctx context.Context, req *mcp.CallToolRequest, in documentUpdateInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	payload := map[string]any{}
 	for field, value := range map[string]*string{"title": in.Title, "description": in.Description, "thumb_url": in.ThumbURL, "favicon_url": in.FaviconURL} {
@@ -116,7 +116,7 @@ func (s *service) documentUpdate(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, nil, err
 	}
 	if len(payload) == 0 {
-		return nil, nil, fmt.Errorf("metadata or one move target is required")
+		return nil, nil, clientError("metadata or one move target is required")
 	}
 	return toolOutput(s.do(ctx, req, "PATCH", "/v1/documents/"+apiPathSegment(in.ID), nil, payload, "Document updated"))
 }
@@ -127,7 +127,7 @@ func (s *service) documentDelete(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, nil, err
 	}
 	if strings.TrimSpace(in.ID) == "" {
-		return nil, nil, fmt.Errorf("id is required")
+		return nil, nil, errIDRequired
 	}
 	return toolOutput(s.do(ctx, req, "DELETE", path+"/"+apiPathSegment(in.ID), nil, nil, "Document deleted"))
 }
@@ -137,13 +137,13 @@ func documentUploadPayload(in documentUploadPrepareInput) (map[string]any, error
 		return nil, err
 	}
 	if strings.TrimSpace(in.Filename) == "" || strings.ContainsAny(in.Filename, "/\\") {
-		return nil, fmt.Errorf("filename must be a file basename")
+		return nil, clientError("filename must be a file basename")
 	}
 	if strings.TrimSpace(in.ContentType) == "" {
-		return nil, fmt.Errorf("content_type is required")
+		return nil, clientError("content_type is required")
 	}
 	if in.ContentLength < 1 || in.ContentLength > maxDocumentBytes {
-		return nil, fmt.Errorf("content_length must be between 1 and 26214400 bytes")
+		return nil, clientError("content_length must be between 1 and 26214400 bytes")
 	}
 	parentType := firstNonEmpty(strings.TrimSpace(in.ParentType), "trip")
 	parentID := strings.TrimSpace(in.ParentID)
@@ -163,14 +163,14 @@ func (s *service) documentUploadPrepare(ctx context.Context, req *mcp.CallToolRe
 
 func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, in documentUploadInput) (*mcp.CallToolResult, any, error) {
 	if len(in.ContentBase64) > base64.StdEncoding.EncodedLen(maxInlineDocumentBytes) {
-		return nil, nil, fmt.Errorf("inline documents must be at most 8 MiB; use upload_prepare for larger files")
+		return nil, nil, clientError("inline documents must be at most 8 MiB; use upload_prepare for larger files")
 	}
 	content, err := base64.StdEncoding.Strict().DecodeString(in.ContentBase64)
 	if err != nil {
-		return nil, nil, fmt.Errorf("content_base64 must be standard base64")
+		return nil, nil, clientError("content_base64 must be standard base64")
 	}
 	if len(content) > maxInlineDocumentBytes {
-		return nil, nil, fmt.Errorf("inline documents must be at most 8 MiB")
+		return nil, nil, clientError("inline documents must be at most 8 MiB")
 	}
 	payload, err := documentUploadPayload(documentUploadPrepareInput{attachmentParentInput: in.attachmentParentInput, Filename: in.Filename, ContentType: in.ContentType, ContentLength: int64(len(content))})
 	if err != nil {
@@ -204,12 +204,12 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 		}
 	}
 	if err := client.UploadDocumentBytes(ctx, value("upload_url"), value("bucket"), headers, content); err != nil {
-		return nil, nil, err
+		return nil, nil, clientError("Document upload failed. The document was not attached.")
 	}
 	attach := documentAttachInput{attachmentParentInput: in.attachmentParentInput, URL: key, FileType: in.ContentType, UploadToken: receipt, Title: firstNonEmpty(in.Title, in.Filename), Description: in.Description}
 	result, output, err := s.documentAttach(ctx, req, attach)
 	if err != nil {
-		recovery := map[string]any{"error": err.Error(), "uploaded": true, "retry_tool": "tripsy_documents_attach", "retry_arguments": attach, "guidance": "File bytes were uploaded. Retry attachment with these arguments before the receipt expires; do not upload the bytes again."}
+		recovery := map[string]any{"error": publicToolError(err).Error(), "uploaded": true, "retry_tool": "tripsy_documents_attach", "retry_arguments": attach, "guidance": "File bytes were uploaded. Retry attachment with these arguments before the receipt expires; do not upload the bytes again."}
 		// The SDK only turns typed output into content for successful calls.
 		payload, err := json.Marshal(map[string]any{"summary": "File uploaded but attachment failed", "data": recovery})
 		if err != nil {

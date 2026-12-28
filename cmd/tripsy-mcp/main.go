@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -159,7 +160,21 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 }
 
 func requireMCPBearerToken(next http.Handler, verifier auth.TokenVerifier, opts *auth.RequireBearerTokenOptions) http.Handler {
-	protected := auth.RequireBearerToken(verifier, opts)(next)
+	// The SDK writes verifier errors verbatim into HTTP responses. Preserve
+	// its challenge and status handling without forwarding provider details.
+	protected := auth.RequireBearerToken(func(ctx context.Context, token string, req *http.Request) (*auth.TokenInfo, error) {
+		info, err := verifier(ctx, token, req)
+		switch {
+		case err == nil:
+			return info, nil
+		case errors.Is(err, auth.ErrInvalidToken):
+			return nil, auth.ErrInvalidToken
+		case errors.Is(err, auth.ErrOAuth):
+			return nil, auth.ErrOAuth
+		default:
+			return nil, errors.New("token verification failed")
+		}
+	}, opts)(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" {
 			// Clients may probe for an SSE stream after anonymous initialization.

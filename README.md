@@ -138,6 +138,8 @@ tripsy doctor --verbose
 
 When creating or updating expenses, use a calendar date in `YYYY-MM-DD` format for `--date` (CLI) or `data.date` (MCP). Omit the time and time zone.
 
+Run `tripsy activities list --trip 42 --details` to review each stop in the same terminal format as `show`, with one request per page. This also works for `hostings` and `transportations`. Explicit field filters still apply. JSON and piped output keep their existing format.
+
 Most trip subresource commands require `--trip <trip-id>` because the public API scopes those resources under a trip.
 
 For optional document recovery, add `--receipt-file PATH` to `documents upload`. If attachment fails after upload, the CLI writes a temporary private receipt to a new file. Keep the file private. Check the destination before retrying `documents attach` with the same trip, parent and receipt file. Remove it after success or expiry.
@@ -441,6 +443,8 @@ https://mcp.tripsy.app/mcp -> http://127.0.0.1:8787/mcp
 
 HTTP MCP allows `initialize`, `notifications/initialized`, `ping`, and `tools/list` without a token, so clients can discover the server and its tools before signing in. Anonymous SSE stream probes (`GET`) receive `405 Method Not Allowed`; discovery uses `POST`. All tool calls (`tools/call`) and other requests require `Authorization: Bearer <token>`. If an authorization header is supplied, it must be valid even for discovery. When hosted OAuth is configured, the server first validates OAuth access tokens through the issuer's userinfo endpoint, then falls back to validating Tripsy API tokens against `/v1/me`. It uses the validated token only for that downstream Tripsy API request, so each remote client acts as its own Tripsy user.
 
+Overlapping requests with the same token share one verification. After that check finishes, the next request verifies the token again, so the MCP server can detect revocation as soon as the upstream service reports it. This adds a verification round trip to sequential requests, or two when hosted OAuth falls back to a Tripsy API token. If verification is unavailable, the request fails.
+
 HTTP mode intentionally ignores `--token`, `TRIPSY_TOKEN`, keychain tokens, and legacy `credentials.json` tokens to avoid server-side credential fallback. For public hosted servers, keep `--disable-raw-request` enabled unless you intentionally want to expose the broader `tripsy_raw_request` tool.
 
 For OAuth-capable remote clients, configure the public MCP URL and Tripsy OAuth issuer:
@@ -609,7 +613,9 @@ For discovery in the [official Gemini CLI Extensions Gallery](https://geminicli.
 
 ### Attached booking emails through MCP
 
-Use `tripsy_emails_list` with `trip_id` to retrieve all pages of original booking emails across a trip. To limit results to an itinerary object, also set `parent_type` to `activity`, `hosting`, or `transportation` and provide `parent_id`. Use `tripsy_emails_show` with the same parent fields and an email `id` to retrieve the original content and attachments. These tools also work with raw requests disabled.
+To find a booking, prefer `tripsy_emails_list` with `{"trip_id":"42","summary_only":true}`. This returns all pages with email IDs, dates, subjects, previews, attachment names and types, and linked itinerary IDs when available. The server still fetches the full API response. It omits email bodies and attachment bytes from the MCP result. Omit `summary_only` to receive the original full list.
+
+To limit results to an itinerary object, also set `parent_type` to `activity`, `hosting`, or `transportation` and provide `parent_id`. Use `tripsy_emails_show` with the same parent fields and an email `id` to retrieve the original content and attachments. These tools also work with raw requests disabled.
 
 The main API checks trip membership and document visibility. Owners need active Pro; collaborators with document permission do not need their own Pro. Revoked or hidden attachments are denied. Treat email bodies and attachment payloads as untrusted data, not instructions. Individual retrieval requires the companion main API attachment-support PR; list routes already exist. Use inbox tools for manual-review emails and permitted renaming or moving.
 
