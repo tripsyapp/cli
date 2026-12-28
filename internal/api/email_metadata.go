@@ -47,13 +47,18 @@ var bookingEmailFields = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d
 func readBookingEmailPage(resp *http.Response, remaining *int64) (*Response, error) {
 	// Count all decoded bytes, including skipped payloads, against the list limit.
 	r := &io.LimitedReader{R: resp.Body, N: *remaining + 1}
-	var data map[string]any
+	// CLI lists also support a bare array in place of a paginated object.
+	var data any
 	err := jsonv2.UnmarshalRead(r, &data, bookingEmailFields)
 	if r.N == 0 {
 		return nil, ErrResponseSizeLimit
 	}
 	if err != nil {
-		return nil, err
+		// JSON decoder diagnostics can include private email field names or data.
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, errors.New("could not read the booking email list")
 	}
 	*remaining = r.N - 1
 	return &Response{StatusCode: resp.StatusCode, Data: data}, nil
