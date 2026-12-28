@@ -238,25 +238,34 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-	hosted := newDiscoveryTestServer(t, apiServer.URL, true)
-	defer hosted.Close()
-
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":%q}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
-	res := sendDiscoveryTestRequest(t, hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK || !prepared.Load() {
-		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
+	// Exercise the full handler at the documented limit. Race instrumentation
+	// can take longer than the short network timeout used for discovery.
+	handler := newDiscoveryTestHandler(t, apiServer.URL, true)
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tripsy_documents_upload","arguments":{"trip_id":"12","filename":"file.pdf","content_type":"application/pdf","content_base64":"%s"}}}`, base64.StdEncoding.EncodeToString(make([]byte, size)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer test-token")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !prepared.Load() {
+		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.Code, prepared.Load())
 	}
 }
 
 func newDiscoveryTestServer(t *testing.T, apiBase string, stateless bool) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(newDiscoveryTestHandler(t, apiBase, stateless))
+}
+
+func newDiscoveryTestHandler(t *testing.T, apiBase string, stateless bool) http.Handler {
 	t.Helper()
 	server := mcpserver.NewWithClientOptions(api.NewClient(apiBase, ""), config.NewStore(t.TempDir()), mcpserver.Options{DisableRawRequest: true})
 	handler := newMCPHTTPHandler(server, stateless, false, nil)
 	protected := requireMCPBearerToken(handler, mcpserver.BearerTokenVerifier(apiBase), &auth.RequireBearerTokenOptions{ResourceMetadataURL: testResourceMetadataURL})
 	mux := http.NewServeMux()
 	registerMCPHTTPHandlers(mux, "/mcp", protected)
-	return httptest.NewServer(mux)
+	return mux
 }
 
 func sendDiscoveryTestRequest(t *testing.T, endpoint, method, body, authorization string) *http.Response {

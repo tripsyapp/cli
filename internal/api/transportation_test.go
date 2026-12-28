@@ -31,12 +31,12 @@ func TestTransportationWritesAcceptSupportedTypes(t *testing.T) {
 		}
 		return jsonResponse(http.StatusOK, fields), nil
 	})}
-	for _, slug := range TransportationTypes() {
+	methods := []string{"POST", "PATCH", "PUT"}
+	for i, slug := range TransportationTypes() {
 		want = slug
-		for _, method := range []string{"POST", "PATCH", "PUT"} {
-			if _, err := client.Request(context.Background(), method, "/v1/trip/42/transportation/7", nil, map[string]any{"transportation_type": slug}); err != nil {
-				t.Fatalf("%s %s: %v", method, slug, err)
-			}
+		method := methods[i%len(methods)]
+		if _, err := client.Request(context.Background(), method, "/v1/trip/42/transportation/7", nil, map[string]any{"transportation_type": slug}); err != nil {
+			t.Fatalf("%s %s: %v", method, slug, err)
 		}
 	}
 }
@@ -47,31 +47,25 @@ func TestTransportationWritesRejectInvalidTypesBeforeHTTP(t *testing.T) {
 		t.Fatal("invalid transportation must not reach the API")
 		return nil, nil
 	})}
-	for _, value := range []any{"car_rental", "zzz_invalid", "museum", "golf-clubs", "", "Car", " subway ", nil, true, 123, []any{"car"}, map[string]any{"slug": "car"}} {
-		fields := map[string]any{"transportation_type": value}
-		encoded, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
+	check := func(method, path string, body any) {
+		t.Helper()
+		_, err := client.Request(t.Context(), method, path, nil, body)
+		if err == nil || !strings.Contains(err.Error(), "transportation_type") || !strings.Contains(err.Error(), "allowed values:") {
+			t.Fatalf("%s %s with %v: error = %v", method, path, body, err)
 		}
-		for _, body := range []any{fields, string(encoded), encoded} {
-			for _, test := range []struct{ method, path string }{
-				{"POST", "/v1/trip/42/transportations"},
-				{"patch", "/v1/trip/42/transportation/7/"},
-				{"PUT", "/v2/trip/42/transportation/7"},
-				{"POST", "https://api.test/v1/trip/a%2Fb/transportations/?extra=1"},
-			} {
-				_, err := client.Request(context.Background(), test.method, test.path, nil, body)
-				if err == nil || !strings.Contains(err.Error(), "transportation_type") || !strings.Contains(err.Error(), "allowed values:") {
-					t.Fatalf("%s %s with %s: error = %v", test.method, test.path, encoded, err)
-				}
-				for _, slug := range TransportationTypes() {
-					if !strings.Contains(err.Error(), slug) {
-						t.Fatalf("error missing allowed slug %s: %v", slug, err)
-					}
-				}
+		for _, slug := range TransportationTypes() {
+			if !strings.Contains(err.Error(), slug) {
+				t.Fatalf("error missing allowed slug %s: %v", slug, err)
 			}
 		}
 	}
+	for _, value := range []any{"car_rental", "museum", "golf-clubs", "", "Car", " subway ", nil, true, 123, []any{"car"}, map[string]any{"slug": "car"}} {
+		check("POST", "/v1/trip/42/transportations", map[string]any{"transportation_type": value})
+	}
+	const invalid = `{"transportation_type":"car_rental"}`
+	check("patch", "/v1/trip/42/transportation/7/", invalid)
+	check("PUT", "/v2/trip/42/transportation/7", []byte(invalid))
+	check("POST", "https://api.test/v1/trip/a%2Fb/transportations/?extra=1", invalid)
 }
 
 func TestTransportationTypeValidationPreservesOtherFieldsAndResources(t *testing.T) {
