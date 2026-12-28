@@ -39,11 +39,22 @@ type documentUpdateInput struct {
 	TransportationID *string `json:"transportation_id,omitempty" jsonschema:"Move to this transportation. Omit trip_id."`
 }
 
+const errDocumentSize clientError = "content_length must be between 1 and 26214400 bytes"
+
+type documentSize int64
+
+func (n *documentSize) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*int64)(n)); err != nil {
+		return errDocumentSize
+	}
+	return nil
+}
+
 type documentUploadPrepareInput struct {
 	attachmentParentInput
-	Filename      string `json:"filename" jsonschema:"File basename including extension; never a path on the MCP server."`
-	ContentType   string `json:"content_type" jsonschema:"File MIME type, for example application/pdf."`
-	ContentLength int64  `json:"content_length" jsonschema:"Exact size in bytes, between 1 and 26214400 (25 MiB)."`
+	Filename      string       `json:"filename" jsonschema:"File basename including extension; never a path on the MCP server."`
+	ContentType   string       `json:"content_type" jsonschema:"File MIME type, for example application/pdf."`
+	ContentLength documentSize `json:"content_length" jsonschema:"Exact size in bytes, between 1 and 26214400 (25 MiB)."`
 }
 
 type documentUploadInput struct {
@@ -143,14 +154,14 @@ func documentUploadPayload(in documentUploadPrepareInput) (map[string]any, error
 		return nil, clientError("content_type is required")
 	}
 	if in.ContentLength < 1 || in.ContentLength > maxDocumentBytes {
-		return nil, clientError("content_length must be between 1 and 26214400 bytes")
+		return nil, errDocumentSize
 	}
 	parentType := firstNonEmpty(strings.TrimSpace(in.ParentType), "trip")
 	parentID := strings.TrimSpace(in.ParentID)
 	if parentType == "trip" {
 		parentID = strings.TrimSpace(in.TripID)
 	}
-	return map[string]any{"purpose": "document", "visibility": "private", "parent_type": parentType, "parent_id": parentID, "filename": in.Filename, "content_type": in.ContentType, "content_length": in.ContentLength}, nil
+	return map[string]any{"purpose": "document", "visibility": "private", "parent_type": parentType, "parent_id": parentID, "filename": in.Filename, "content_type": in.ContentType, "content_length": int64(in.ContentLength)}, nil
 }
 
 func (s *service) documentUploadPrepare(ctx context.Context, req *mcp.CallToolRequest, in documentUploadPrepareInput) (*mcp.CallToolResult, any, error) {
@@ -172,7 +183,7 @@ func (s *service) documentUpload(ctx context.Context, req *mcp.CallToolRequest, 
 	if len(content) > maxInlineDocumentBytes {
 		return nil, nil, clientError("inline documents must be at most 8 MiB")
 	}
-	payload, err := documentUploadPayload(documentUploadPrepareInput{attachmentParentInput: in.attachmentParentInput, Filename: in.Filename, ContentType: in.ContentType, ContentLength: int64(len(content))})
+	payload, err := documentUploadPayload(documentUploadPrepareInput{attachmentParentInput: in.attachmentParentInput, Filename: in.Filename, ContentType: in.ContentType, ContentLength: documentSize(len(content))})
 	if err != nil {
 		return nil, nil, err
 	}

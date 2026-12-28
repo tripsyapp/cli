@@ -49,6 +49,17 @@ type customCategoryUpdateInput struct {
 	Color    string         `json:"color,omitempty" jsonschema:"Hex RGB color without a leading #, such as AABBCC."`
 }
 
+// The SDK sends decoding errors directly to clients, before the handler
+// runs. Keep integer overflow diagnostics free of Go types and raw input.
+type tripDayCount int
+
+func (n *tripDayCount) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*int)(n)); err != nil {
+		return clientError("number_of_days is outside the supported integer range")
+	}
+	return nil
+}
+
 type tripCreateInput struct {
 	Data          map[string]any `json:"data,omitempty" jsonschema:"Optional raw Tripsy API fields. Prefer the typed top-level fields when possible; values here are merged first."`
 	Name          string         `json:"name,omitempty" jsonschema:"Trip name, such as Italy or Lisbon Birthday Weekend."`
@@ -58,7 +69,7 @@ type tripCreateInput struct {
 	EndsAt        string         `json:"ends_at,omitempty" jsonschema:"Trip end date as YYYY-MM-DD, for example 2026-06-15."`
 	CoverImageURL string         `json:"cover_image_url,omitempty" jsonschema:"Destination-specific real direct Unsplash CDN URL copied from an image result, for example https://images.unsplash.com/photo-1562869929-bda0650edb1f?ixid=...&ixlib=rb-4.1.0. Must use an images.unsplash.com/photo-<numeric timestamp>-<asset hash> path; do not use unsplash.com/photos/... or short IDs such as photo-nWdsya5_Yms. If the client has external URL access, check that the image URL is reachable and not a 404 before saving it."`
 	HasDates      *bool          `json:"has_dates,omitempty" jsonschema:"Whether the trip has explicit dates."`
-	NumberOfDays  *int           `json:"number_of_days,omitempty" jsonschema:"Number of days for an undated trip."`
+	NumberOfDays  *tripDayCount  `json:"number_of_days,omitempty" jsonschema:"Number of days for an undated trip."`
 	Hidden        *bool          `json:"hidden,omitempty" jsonschema:"Whether the trip should be hidden."`
 }
 
@@ -551,7 +562,9 @@ func tripCreatePayload(in tripCreateInput) map[string]any {
 	setString(payload, "ends_at", in.EndsAt)
 	setString(payload, "cover_image_url", in.CoverImageURL)
 	setBool(payload, "has_dates", in.HasDates)
-	setInt(payload, "number_of_days", in.NumberOfDays)
+	if in.NumberOfDays != nil {
+		payload["number_of_days"] = int(*in.NumberOfDays)
+	}
 	setBool(payload, "hidden", in.Hidden)
 	return payload
 }
@@ -682,12 +695,6 @@ func setFloat(payload map[string]any, key string, value *float64) {
 }
 
 func setBool(payload map[string]any, key string, value *bool) {
-	if value != nil {
-		payload[key] = *value
-	}
-}
-
-func setInt(payload map[string]any, key string, value *int) {
 	if value != nil {
 		payload[key] = *value
 	}
