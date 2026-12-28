@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1173,6 +1174,7 @@ type resourceSpec struct {
 	Fields         []string
 	DetailFields   []string
 	Columns        []string
+	ListTimezones  []string
 	ExcludeData    bool
 }
 
@@ -1186,6 +1188,7 @@ var hostingResource = resourceSpec{
 	Fields:         hostingFields,
 	DetailFields:   hostingDetailFields,
 	Columns:        []string{"id", "name", "starts_at", "ends_at", "address"},
+	ListTimezones:  []string{"timezone"},
 	ExcludeData:    true,
 }
 
@@ -1201,6 +1204,7 @@ var activityResource = resourceSpec{
 	Fields:         activityFields,
 	DetailFields:   activityDetailFields,
 	Columns:        []string{"id", "name", "activity_type", "starts_at", "ends_at"},
+	ListTimezones:  []string{"timezone"},
 	ExcludeData:    true,
 }
 
@@ -1216,6 +1220,7 @@ var transportationResource = resourceSpec{
 	Fields:         transportationFields,
 	DetailFields:   transportationDetailFields,
 	Columns:        []string{"id", "name", "transportation_type", "departure_at", "arrival_at"},
+	ListTimezones:  []string{"departure_timezone", "arrival_timezone"},
 	ExcludeData:    true,
 }
 
@@ -1374,6 +1379,12 @@ func (a *app) resource(ctx context.Context, spec resourceSpec, args []string) er
 			query.Set(spec.FilterParam, fs.String(spec.FilterFlag))
 		}
 		query = spec.readResponseQuery(query)
+		// Terminal tables only need the displayed columns and the zones for local times.
+		human := a.out.IsTerminal && !a.out.JSON && !a.out.Quiet
+		explicitFields := fs.Has("fields") || fs.Has("fields-exclude") || fs.Has("without-fields")
+		if human && len(spec.ListTimezones) > 0 && !query.Has("deleted") && !explicitFields {
+			query.Set("fields", api.JoinFields(slices.Concat(spec.Columns, spec.ListTimezones)))
+		}
 		resp, err := a.client.RequestAllPages(ctx, "GET", spec.formatReadListPath(apiPathSegment(tripID)), query, nil)
 		if err != nil {
 			return err
