@@ -24,6 +24,9 @@ func (e clientError) Error() string { return string(e) }
 // The SDK includes tool errors in the result text. Only forward known public
 // messages. Other errors can contain response bodies, URLs or credentials.
 func publicToolError(err error) error {
+	if errors.Is(err, api.ErrIncompleteList) {
+		return api.ErrIncompleteList
+	}
 	switch e := err.(type) {
 	case clientError:
 		return e
