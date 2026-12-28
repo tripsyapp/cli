@@ -87,7 +87,9 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 	if store == nil {
 		store = config.NewStore("")
 	}
-	s := &service{client: client, store: store, disableRawRequest: opts.DisableRawRequest}
+	toolClient := *client
+	toolClient.RequireJSON = true
+	s := &service{client: &toolClient, store: store, disableRawRequest: opts.DisableRawRequest}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:       serverName,
 		Title:      serverTitle,
@@ -353,6 +355,7 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 		httpClient = s.client.HTTPClient
 	}
 	client := api.NewClient(baseURL, token)
+	client.RequireJSON = true
 	client.AuthScheme = firstNonEmpty(authScheme, "Token")
 	client.HTTPClient = httpClient
 	return client
