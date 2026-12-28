@@ -380,7 +380,7 @@ func bearerTokenVerifier(baseURL string) auth.TokenVerifier {
 			return nil, fmt.Errorf("%w: empty Tripsy token", auth.ErrInvalidToken)
 		}
 		client := api.NewClient(baseURL, token)
-		resp, err := client.Request(ctx, "GET", "/v1/me", nil, nil)
+		resp, err := client.RequestIdentity(ctx, "/v1/me")
 		if err != nil {
 			var apiErr *api.Error
 			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
@@ -411,7 +411,7 @@ func oauthBearerTokenVerifier(userinfoEndpoint string) auth.TokenVerifier {
 		}
 		client := api.NewClient("", token)
 		client.AuthScheme = "Bearer"
-		resp, err := client.Request(ctx, "GET", userinfoEndpoint, nil, nil)
+		resp, err := client.RequestIdentity(ctx, userinfoEndpoint)
 		if err != nil {
 			var apiErr *api.Error
 			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {

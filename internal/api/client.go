@@ -81,7 +81,53 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+type responseMode uint8
+
+const (
+	fullResponse responseMode = iota
+	identityResponse
+)
+
 func (c *Client) request(ctx context.Context, method, path string, query url.Values, body any, remaining *int64) (*Response, error) {
+	return c.requestWithMode(ctx, method, path, query, body, remaining, fullResponse)
+}
+
+// RequestIdentity fetches just the fields used for token verification.
+// Unlike arbitrary API responses, the entire body must be one JSON object.
+func (c *Client) RequestIdentity(ctx context.Context, path string) (*Response, error) {
+	remaining := int64(maxResponseBytes)
+	return c.requestWithMode(ctx, http.MethodGet, path, nil, nil, &remaining, identityResponse)
+}
+
+func parseIdentity(_ string, raw []byte) any {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	result := make(map[string]any, 3)
+	for _, key := range []string{"id", "sub", "exp"} {
+		value, present := fields[key]
+		if !present {
+			continue
+		}
+		// Keep invalid claims present so malformed expiry is never treated as omitted.
+		switch value[0] {
+		case '"':
+			var str string
+			if err := json.Unmarshal(value, &str); err != nil {
+				return nil
+			}
+			result[key] = str
+		case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			result[key] = json.Number(value)
+		default:
+			result[key] = nil
+		}
+	}
+	return result
+}
+
+func (c *Client) requestWithMode(ctx context.Context, method, path string, query url.Values, body any, remaining *int64, mode responseMode) (*Response, error) {
 	target, err := c.url(path, query)
 	if err != nil {
 		return nil, err
@@ -140,7 +186,25 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	defer resp.Body.Close()
 
+	const tooLarge = "response size limit exceeded, request fewer fields or a shorter range"
 	limit := *remaining
+	parse := parseBody
+	if mode == identityResponse {
+		parse = parseIdentity
+		if resp.StatusCode != http.StatusOK && resp.StatusCode < 400 {
+			// Preserve read failures on interrupted replies without allocating
+			// a profile that the verifier must reject.
+			n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit+1))
+			if err != nil {
+				return nil, err
+			}
+			if n > limit {
+				return nil, errors.New(tooLarge)
+			}
+			*remaining -= n
+			return &Response{StatusCode: resp.StatusCode}, nil
+		}
+	}
 	if resp.StatusCode >= 400 {
 		limit = min(limit, 1<<20)
 	}
@@ -153,10 +217,10 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if resp.StatusCode >= 400 {
 			return nil, &Error{StatusCode: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
+		return nil, errors.New(tooLarge)
 	}
 	*remaining -= int64(len(raw))
-	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
+	parsed := parse(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
 		Data:       parsed,
