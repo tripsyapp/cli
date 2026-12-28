@@ -247,6 +247,10 @@ func TestHTTPAcceptsMaximumInlineDocument(t *testing.T) {
 	// discovery timeout. Bound this request by the test lifetime instead.
 	res := sendDiscoveryTestRequest(t, t.Context(), hosted.URL+"/mcp", http.MethodPost, body, "Bearer test-token")
 	defer res.Body.Close()
+	// An SSE keepalive can flush HTTP 200 before the upload tool has run.
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		t.Fatal(err)
+	}
 	if res.StatusCode != http.StatusOK || !prepared.Load() {
 		t.Fatalf("inline document request: HTTP %d, reached upload prepare: %t", res.StatusCode, prepared.Load())
 	}
