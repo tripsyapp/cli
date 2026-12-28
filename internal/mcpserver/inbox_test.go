@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -180,8 +181,8 @@ func TestInboxAPIErrors(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = w.Write([]byte(`{"detail":"Not allowed"}`))
 			})
-			if res := callTool(t, session, "tripsy_inbox_"+tt.action, tt.args); !res.IsError || !strings.Contains(toolText(res), "Not allowed") {
-				t.Fatalf("API error was lost: %s", toolText(res))
+			if res := callTool(t, session, "tripsy_inbox_"+tt.action, tt.args); !res.IsError || toolText(res) != "Tripsy API returned HTTP "+strconv.Itoa(tt.status) {
+				t.Fatalf("unexpected API error: %s", toolText(res))
 			}
 		})
 	}

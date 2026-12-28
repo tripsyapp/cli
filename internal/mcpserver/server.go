@@ -101,6 +101,7 @@ func NewWithClientOptions(client *api.Client, store *config.Store, opts Options)
 			Tools: &mcp.ToolCapabilities{ListChanged: false},
 		},
 	})
+	server.AddReceivingMiddleware(sanitizeInternalErrors)
 	s.register(server)
 	return server
 }
@@ -211,6 +212,8 @@ func toolName(parts ...string) string {
 	return strings.Join(parts, "_")
 }
 
+// addTool sanitizes returned errors. Handlers building their own IsError
+// results must sanitize both text and structured content before returning.
 func addTool[In, Out any](server *mcp.Server, name, title, description string, annotations *mcp.ToolAnnotations, handler mcp.ToolHandlerFor[In, Out]) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         name,
@@ -219,7 +222,14 @@ func addTool[In, Out any](server *mcp.Server, name, title, description string, a
 		Annotations:  annotations,
 		InputSchema:  transportationToolInputSchema[In](name),
 		OutputSchema: tripsyToolOutputSchema(),
-	}, handler)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		result, out, err := handler(ctx, req, in)
+		if err != nil {
+			var zero Out
+			return nil, zero, publicToolError(err)
+		}
+		return result, out, nil
+	})
 }
 
 func tripsyToolOutputSchema() map[string]any {
@@ -346,7 +356,7 @@ func (s *service) clientForRequest(req *mcp.CallToolRequest) *api.Client {
 
 func requireToken(client *api.Client) error {
 	if client == nil || strings.TrimSpace(client.Token) == "" {
-		return errors.New("not authenticated; run `tripsy auth login`, `tripsy auth token set TOKEN`, or start the MCP server with TRIPSY_TOKEN")
+		return clientError("not authenticated; run `tripsy auth login`, `tripsy auth token set TOKEN`, or start the MCP server with TRIPSY_TOKEN")
 	}
 	return nil
 }

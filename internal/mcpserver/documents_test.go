@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tripsyapp/cli/v2/internal/api"
 	"github.com/tripsyapp/cli/v2/internal/config"
 )
@@ -255,6 +254,9 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 								t.Errorf("bad finalization %v", payload)
 							}
 							code, body = attachStatus, `{"id":56}`
+							if code != 200 {
+								body = privateDetail
+							}
 						} else {
 							t.Errorf("unexpected API path %s", r.URL)
 						}
@@ -263,23 +265,17 @@ func TestInlineDocumentUploadUsesS3WithoutCredentialsAndOnlyAttachesAfterSuccess
 					return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 				})}
 				server := NewWithClientOptions(apiClient, config.NewStore(t.TempDir()), Options{DisableRawRequest: true})
-				serverTransport, clientTransport := mcp.NewInMemoryTransports()
-				ss, err := server.Connect(testContext(t), serverTransport, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer ss.Close()
-				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil)
-				session, err := client.Connect(testContext(t), clientTransport, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer session.Close()
+				session, cleanup := connectInMemory(t, server)
+				defer cleanup()
 				res := callTool(t, session, "tripsy_documents_upload", map[string]any{"trip_id": "12", "filename": "ticket.pdf", "content_type": "application/pdf", "content_base64": "dGlja2V0"})
 				if res.IsError != (uploadStatus != 200 || attachStatus != 200) {
 					t.Fatal(toolText(res))
 				}
+				if uploadStatus != 200 && toolText(res) != "Document upload failed. The document was not attached." {
+					t.Fatalf("unexpected upload error: %s", toolText(res))
+				}
 				if uploadStatus == 200 && attachStatus != 200 {
+					assertNoInternalDetails(t, res)
 					var envelope struct {
 						Data struct {
 							Uploaded       bool                `json:"uploaded"`

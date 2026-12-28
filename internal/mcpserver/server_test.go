@@ -965,11 +965,16 @@ func connectTestSessionOptions(t *testing.T, token string, handler http.Handler,
 	apiServer := httptest.NewServer(handler)
 	opts.Version = firstNonEmpty(opts.Version, "test")
 	server := NewWithClientOptions(api.NewClient(apiServer.URL, token), config.NewStore(t.TempDir()), opts)
+	t.Cleanup(apiServer.Close)
+	return connectInMemory(t, server)
+}
+
+func connectInMemory(t *testing.T, server *mcp.Server) (*mcp.ClientSession, func()) {
+	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 
 	serverSession, err := server.Connect(testContext(t), serverTransport, nil)
 	if err != nil {
-		apiServer.Close()
 		t.Fatalf("server.Connect() failed: %v", err)
 	}
 
@@ -977,14 +982,12 @@ func connectTestSessionOptions(t *testing.T, token string, handler http.Handler,
 	clientSession, err := client.Connect(testContext(t), clientTransport, nil)
 	if err != nil {
 		serverSession.Close()
-		apiServer.Close()
 		t.Fatalf("client.Connect() failed: %v", err)
 	}
 
 	cleanup := func() {
 		clientSession.Close()
 		serverSession.Close()
-		apiServer.Close()
 	}
 	return clientSession, cleanup
 }
