@@ -405,6 +405,7 @@ func TestStatelessDisconnect(t *testing.T) {
 		}{
 			{"tripsy_activities_list", `{"trip_id":"42"}`, "GET", true},
 			{"tripsy_trips_list", `{}`, "GET", true},
+			{"tripsy_status", `{"verbose":true}`, "GET", true},
 			{"tripsy_emails_show", `{"id":"7","trip_id":"42"}`, "GET", true},
 			{"tripsy_me_update", `{"data":{"name":"Example"}}`, "PATCH", false},
 			{"tripsy_raw_request", `{"method":"GET","path":"/v1/trips/42"}`, "GET", false},
@@ -413,8 +414,10 @@ func TestStatelessDisconnect(t *testing.T) {
 				ctx, disconnect := context.WithCancel(testContext(t))
 				defer disconnect()
 				completed := make(chan bool, 1)
+				var profileCalls atomic.Int32
 				apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method == http.MethodGet && r.URL.Path == "/v1/me" {
+					// Status checks the profile again after token verification.
+					if r.Method == http.MethodGet && r.URL.Path == "/v1/me" && (tc.name != "tripsy_status" || profileCalls.Add(1) == 1) {
 						io.WriteString(w, `{"id":42}`)
 						return
 					}
