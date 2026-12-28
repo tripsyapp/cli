@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -139,4 +140,41 @@ func TestVerifierWaiterRechecksExpiredIdentity(t *testing.T) {
 			t.Fatalf("expected fresh rejection, got %v, %v, calls=%d", info, err, calls.Load())
 		}
 	})
+}
+
+func TestVerifierRequiresOneCompleteIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   string
+		wantID string
+	}{
+		{"two objects", `{"id":"42","sub":"42"} {"id":"43","sub":"43"}`, ""},
+		{"truncated suffix", `{"id":"42","sub":"42"} {`, ""},
+		{"wrong case", `{"ID":"42","SUB":"42"}`, ""},
+		{"nested identity", `{"id":{"id":42},"sub":["42"]}`, ""},
+		{"integer with whitespace", "  {\"id\":9007199254740993,\"sub\":9007199254740993} \n", "9007199254740993"},
+		{"unrelated claims", `{"id":"42","sub":"42","other":[{"sub":"43"}]}`, "42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+			for _, verify := range []auth.TokenVerifier{HostedTokenVerifier(upstream.URL, upstream.URL+"/userinfo"), BearerTokenVerifier(upstream.URL)} {
+				info, err := verify(t.Context(), "example", nil)
+				if tc.wantID == "" {
+					if err == nil || info != nil {
+						t.Error("accepted invalid identity")
+					}
+				} else if err != nil || info == nil || info.UserID != tc.wantID {
+					t.Error("valid identity changed or rejected")
+				}
+			}
+			if got := calls.Load(); got != 2 {
+				t.Errorf("got %d upstream calls, want 2 without fallback", got)
+			}
+		})
+	}
 }

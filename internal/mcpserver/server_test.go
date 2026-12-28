@@ -1153,6 +1153,10 @@ func TestHostedIdentityAndExpiration(t *testing.T) {
 		{`{"sub":" "}`, false},
 		{`{"sub":"example","exp":1}`, false},
 		{`{"sub":"example","exp":null}`, false},
+		{`{"sub":"example","exp":[]}`, false},
+		{`{"sub":"example","exp":{}}`, false},
+		{`{"sub":"example","exp":1.1}`, false},
+		{fmt.Sprintf(`{"sub":"example","exp":"%d"}`, time.Now().Add(time.Minute).Unix()), true},
 		{fmt.Sprintf(`{"sub":"example","exp":%d}`, time.Now().Add(time.Minute).Unix()), true},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

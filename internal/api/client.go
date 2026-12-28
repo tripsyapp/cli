@@ -82,6 +82,45 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func (c *Client) request(ctx context.Context, method, path string, query url.Values, body any, remaining *int64) (*Response, error) {
+	return c.requestWithParser(ctx, method, path, query, body, remaining, parseBody)
+}
+
+// RequestIdentity fetches just the fields used for token verification.
+// Unlike arbitrary API responses, the entire body must be one JSON object.
+func (c *Client) RequestIdentity(ctx context.Context, path string) (*Response, error) {
+	remaining := int64(maxResponseBytes)
+	return c.requestWithParser(ctx, http.MethodGet, path, nil, nil, &remaining, parseIdentity)
+}
+
+func parseIdentity(_ string, raw []byte) any {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	result := make(map[string]any, 3)
+	for _, key := range []string{"id", "sub", "exp"} {
+		value, present := fields[key]
+		if !present {
+			continue
+		}
+		// Keep invalid claims present so malformed expiry is never treated as omitted.
+		switch value[0] {
+		case '"':
+			var str string
+			if err := json.Unmarshal(value, &str); err != nil {
+				return nil
+			}
+			result[key] = str
+		case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			result[key] = json.Number(value)
+		default:
+			result[key] = nil
+		}
+	}
+	return result
+}
+
+func (c *Client) requestWithParser(ctx context.Context, method, path string, query url.Values, body any, remaining *int64, parse func(string, []byte) any) (*Response, error) {
 	target, err := c.url(path, query)
 	if err != nil {
 		return nil, err
@@ -156,7 +195,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		return nil, fmt.Errorf("response size limit exceeded, request fewer fields or a shorter range")
 	}
 	*remaining -= int64(len(raw))
-	parsed := parseBody(resp.Header.Get("Content-Type"), raw)
+	parsed := parse(resp.Header.Get("Content-Type"), raw)
 	result := &Response{
 		StatusCode: resp.StatusCode,
 		Data:       parsed,
